@@ -2,6 +2,7 @@ import discord
 from discord import app_commands, ui
 from discord.ext import commands
 from datetime import datetime, timedelta
+import asyncio
 import re
 import io
 import data_manager
@@ -21,6 +22,8 @@ def is_setup_authorized(interaction: discord.Interaction) -> bool:
 def build_config_embed(guild: discord.Guild) -> discord.Embed:
     s = data_manager.get_server_settings(guild.id)
     lang = s["language"]
+    curr = s.get("currency", "EUR")
+    curr_sym = data_manager.SUPPORTED_CURRENCIES.get(curr, ("€", 2, "after"))[0]
     na = i18n.t(lang, "not_configured")
 
     def fmt_role(rid):
@@ -39,9 +42,9 @@ def build_config_embed(guild: discord.Guild) -> discord.Embed:
         color=discord.Color.blurple()
     )
     embed.add_field(
-        name="🌐 Language & Roles",
+        name="🌐 Language, Currency & Roles",
         value=(
-            f"**Language:** {i18n.SUPPORTED_LANGUAGES.get(lang, lang)}\n"
+            f"**Language:** {i18n.SUPPORTED_LANGUAGES.get(lang, lang)} | **Currency:** `{curr} ({curr_sym})`\n"
             f"**Team Role:** {fmt_role(s['team_role_id'])}\n"
             f"**Guest Role:** {fmt_role(s['guest_role_id'])} ({s['guest_default_days']}d)\n"
             f"**Observer Role:** {fmt_role(s['observer_role_id'])}"
@@ -77,6 +80,131 @@ def build_config_embed(guild: discord.Guild) -> discord.Embed:
         inline=False
     )
     return embed
+
+
+# =====================================================================
+# VERSTECKTES DEVELOPER-PANEL (NUR ÜBER DEN UNSICHTBAREN "·"-BUTTON)
+# =====================================================================
+
+class DevBanModal(ui.Modal, title="[Dev] Global User Ban / Unban"):
+    user_id = ui.TextInput(label="Discord User ID", required=True, max_length=25)
+    action = ui.TextInput(label="Action ('ban' or 'unban')", default="ban", required=True, max_length=10)
+    hours = ui.TextInput(label="Hours (empty or 0 = permanent)", required=False, max_length=10)
+    reason = ui.TextInput(label="Reason", default="Terms of Service violation", required=False, max_length=200)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not is_developer(interaction):
+            return
+        uid = self.user_id.value.strip()
+        if not uid.isdigit() or int(uid) in data_manager.DEVELOPER_IDS:
+            await interaction.response.send_message("❌ Invalid ID or Developer ID.", ephemeral=True)
+            return
+        act = self.action.value.strip().lower()
+        if act == "unban":
+            data_manager.unblacklist_global_user(uid)
+            await interaction.response.send_message(f"✅ Global ban lifted for `{uid}`.", ephemeral=True)
+        else:
+            h = int(self.hours.value.strip()) if self.hours.value.strip().isdigit() else 0
+            unban_dt = (datetime.now() + timedelta(hours=h)) if h > 0 else None
+            data_manager.blacklist_global_user(uid, unban_dt, self.reason.value.strip() or "ToS violation")
+            await interaction.response.send_message(f"✅ User `{uid}` globally banned ({f'{h}h' if h > 0 else 'Permanent'}).", ephemeral=True)
+
+
+class DevGdprModal(ui.Modal, title="[Dev] Remote GDPR Export / Erase"):
+    user_id = ui.TextInput(label="Discord User ID", required=True, max_length=25)
+    action = ui.TextInput(label="Action ('export' or 'erase')", default="export", required=True, max_length=10)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not is_developer(interaction):
+            return
+        uid = self.user_id.value.strip()
+        if not uid.isdigit():
+            await interaction.response.send_message("❌ Invalid numeric User ID.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        if self.action.value.strip().lower() == "erase":
+            ok = data_manager.delete_all_user_data(uid)
+            await interaction.followup.send(f"✅ Erased all data for `{uid}`." if ok else "❌ DB error.", ephemeral=True)
+        else:
+            raw = data_manager.get_dsgvo_data(uid)
+            txt = format_gdpr_report(uid, raw)
+            file = discord.File(fp=io.BytesIO(txt.encode("utf-8")), filename=f"GDPR_Export_{uid}.txt")
+            await interaction.followup.send(f"✅ GDPR export for `{uid}`:", file=file, ephemeral=True)
+
+
+class DevUpdateTourneysModal(ui.Modal, title="[Dev] Refresh Old Tournaments"):
+    target_scope = ui.TextInput(
+        label="Server ID (or 'THIS' / 'ALL')",
+        default="THIS",
+        required=True,
+        max_length=25
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not is_developer(interaction):
+            return
+        tourn_cog = interaction.client.get_cog("Tournaments")
+        if not tourn_cog or not hasattr(tourn_cog, "run_update_old_console"):
+            await interaction.response.send_message("❌ Tournaments console runner not available.", ephemeral=True)
+            return
+        raw = self.target_scope.value.strip().upper()
+        gid = str(interaction.guild_id) if raw == "THIS" else (None if raw == "ALL" else raw)
+        asyncio.create_task(tourn_cog.run_update_old_console(gid))
+        await interaction.response.send_message(
+            f"🔄 Background refresh started for scope `{gid or 'ALL SERVERS'}` (progress logged to console).",
+            ephemeral=True
+        )
+
+
+class HiddenDeveloperView(ui.View):
+    def __init__(self, guild: discord.Guild):
+        super().__init__(timeout=180)
+        self.guild = guild
+        curr_log = data_manager.get_log_settings(guild.id)
+        curr_lvl = curr_log[1].lower() if curr_log else "none"
+
+        lvl_opts = [
+            discord.SelectOption(label="none (Disable logging)", value="none", default=(curr_lvl == "none")),
+            discord.SelectOption(label="bot (Cmds + Interactions)", value="bot", default=(curr_lvl == "bot")),
+            discord.SelectOption(label="error (Caught Errors)", value="error", default=(curr_lvl == "error")),
+            discord.SelectOption(label="[Heavy] server (Audit Log)", value="server", default=(curr_lvl == "server")),
+            discord.SelectOption(label="[Heavy] full (All Server + Bot)", value="full", default=(curr_lvl == "full")),
+            discord.SelectOption(label="[Dev] console (Live Stdout/Stderr)", value="console", default=(curr_lvl == "console")),
+            discord.SelectOption(label="[Dev] trace (Raw Debug + Console)", value="trace", default=(curr_lvl == "trace")),
+        ]
+        self.lvl_sel = ui.Select(placeholder="Override Server Log-Level (incl. Heavy/Dev)...", options=lvl_opts, row=0)
+        self.lvl_sel.callback = self._on_lvl
+        self.add_item(self.lvl_sel)
+
+    async def _on_lvl(self, interaction: discord.Interaction):
+        if not is_developer(interaction):
+            return
+        chosen = self.lvl_sel.values[0]
+        ok, info = data_manager.update_log_level_only(interaction.guild_id, chosen)
+        if ok:
+            await interaction.response.send_message(f"✅ Log-Level for **{interaction.guild.name}** set to `{chosen}` (<#{info}>).", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"❌ {info}", ephemeral=True)
+
+    @ui.button(label="Global Ban / Unban", style=discord.ButtonStyle.danger, emoji="🔨", row=1)
+    async def btn_ban(self, interaction: discord.Interaction, button: ui.Button):
+        if is_developer(interaction):
+            await interaction.response.send_modal(DevBanModal())
+
+    @ui.button(label="GDPR Export / Erase", style=discord.ButtonStyle.secondary, emoji="🗃️", row=1)
+    async def btn_gdpr(self, interaction: discord.Interaction, button: ui.Button):
+        if is_developer(interaction):
+            await interaction.response.send_modal(DevGdprModal())
+
+    @ui.button(label="Refresh Tournaments", style=discord.ButtonStyle.primary, emoji="🔄", row=1)
+    async def btn_upd(self, interaction: discord.Interaction, button: ui.Button):
+        if is_developer(interaction):
+            await interaction.response.send_modal(DevUpdateTourneysModal())
+
+
+# =====================================================================
+# REGULÄRE MODALS & SUB-VIEWS FÜR /setup_config
+# =====================================================================
 
 class VotingRulesModal(ui.Modal, title="Voting & Election Rules"):
     cap_for = ui.TextInput(label="Captain: Max FOR votes (+1) [1-10]", required=True, max_length=2)
@@ -116,7 +244,9 @@ class VotingRulesModal(ui.Modal, title="Voting & Election Rules"):
         await interaction.response.send_message(i18n.t(interaction.guild_id, "setup_saved"), ephemeral=True)
         try:
             await self.main_msg.edit(embed=build_config_embed(interaction.guild))
-        except: pass
+        except:
+            pass
+
 
 class DeadlinesLogisticsModal(ui.Modal, title="Deadlines, Cars & Sheet"):
     train_dl = ui.TextInput(label="Training Deadline (hours before, e.g. 30.5)", required=True, max_length=6)
@@ -156,24 +286,50 @@ class DeadlinesLogisticsModal(ui.Modal, title="Deadlines, Cars & Sheet"):
         await interaction.response.send_message(i18n.t(interaction.guild_id, "setup_saved"), ephemeral=True)
         try:
             await self.main_msg.edit(embed=build_config_embed(interaction.guild))
-        except: pass
+        except:
+            pass
 
-class LanguageSelectView(ui.View):
-    def __init__(self, main_msg):
+
+class LanguageCurrencySelectView(ui.View):
+    def __init__(self, main_msg, show_dev: bool):
         super().__init__(timeout=120)
         self.main_msg = main_msg
-        opts = [discord.SelectOption(label=lbl, value=code) for code, lbl in i18n.SUPPORTED_LANGUAGES.items()]
-        sel = ui.Select(placeholder="Select Server Language...", options=opts)
-        sel.callback = self.on_select
-        self.add_item(sel)
+        self.show_dev = show_dev
 
-    async def on_select(self, interaction: discord.Interaction):
+        lang_opts = [discord.SelectOption(label=lbl, value=code) for code, lbl in i18n.SUPPORTED_LANGUAGES.items()]
+        sel_l = ui.Select(placeholder="1. Select Server Language...", options=lang_opts, row=0)
+        sel_l.callback = self.on_lang
+        self.add_item(sel_l)
+
+        curr_opts = [
+            discord.SelectOption(label=f"{code} ({sym})", value=code, emoji="💱")
+            for code, (sym, _, _) in data_manager.SUPPORTED_CURRENCIES.items()
+        ]
+        sel_c = ui.Select(placeholder="2. Select Server Currency (for Expenses)...", options=curr_opts, row=1)
+        sel_c.callback = self.on_curr
+        self.add_item(sel_c)
+
+    async def on_lang(self, interaction: discord.Interaction):
         chosen = interaction.data["values"][0]
         data_manager.update_server_settings(interaction.guild_id, language=chosen)
-        await interaction.response.edit_message(content=i18n.t(chosen, "setup_saved"), view=None)
+        await interaction.response.send_message(i18n.t(chosen, "setup_saved"), ephemeral=True)
         try:
-            await self.main_msg.edit(embed=build_config_embed(interaction.guild), view=SetupConfigMainView(interaction.guild_id))
-        except: pass
+            await self.main_msg.edit(
+                embed=build_config_embed(interaction.guild),
+                view=SetupConfigMainView(interaction.guild_id, show_dev=self.show_dev)
+            )
+        except:
+            pass
+
+    async def on_curr(self, interaction: discord.Interaction):
+        chosen = interaction.data["values"][0]
+        data_manager.update_server_settings(interaction.guild_id, currency=chosen)
+        await interaction.response.send_message(i18n.t(interaction.guild_id, "setup_saved"), ephemeral=True)
+        try:
+            await self.main_msg.edit(embed=build_config_embed(interaction.guild))
+        except:
+            pass
+
 
 class RolesConfigView(ui.View):
     def __init__(self, main_msg):
@@ -204,6 +360,7 @@ class RolesConfigView(ui.View):
         try: await self.main_msg.edit(embed=build_config_embed(interaction.guild))
         except: pass
 
+
 class ChannelsConfigView(ui.View):
     def __init__(self, main_msg):
         super().__init__(timeout=120)
@@ -233,26 +390,34 @@ class ChannelsConfigView(ui.View):
         try: await self.main_msg.edit(embed=build_config_embed(interaction.guild))
         except: pass
 
+
 class SetupConfigMainView(ui.View):
-    def __init__(self, guild_id):
+    def __init__(self, guild_id, show_dev: bool = False):
         super().__init__(timeout=300)
+        self.show_dev = show_dev
         lang = i18n.get_guild_lang(guild_id)
         options = [
-            discord.SelectOption(label=i18n.t(lang, "setup_opt_lang"), value="lang", emoji="🌐"),
+            discord.SelectOption(label=f"{i18n.t(lang, 'setup_opt_lang')} & Currency", value="lang", emoji="🌐"),
             discord.SelectOption(label=i18n.t(lang, "setup_opt_roles"), value="roles", emoji="👥"),
             discord.SelectOption(label=i18n.t(lang, "setup_opt_channels"), value="channels", emoji="📂"),
             discord.SelectOption(label=i18n.t(lang, "setup_opt_voting"), value="voting", emoji="🗳️"),
             discord.SelectOption(label=i18n.t(lang, "setup_opt_deadlines"), value="deadlines", emoji="⏱️")
         ]
-        sel = ui.Select(placeholder=i18n.t(lang, "setup_select_cat"), options=options)
+        sel = ui.Select(placeholder=i18n.t(lang, "setup_select_cat"), options=options, row=0)
         sel.callback = self.on_cat_select
         self.add_item(sel)
+
+        # Unsichtbarer / Camouflage-Button für Bot-Developer
+        if show_dev:
+            stealth_btn = ui.Button(label="·", style=discord.ButtonStyle.secondary, row=1)
+            stealth_btn.callback = self.on_stealth_dev
+            self.add_item(stealth_btn)
 
     async def on_cat_select(self, interaction: discord.Interaction):
         val = interaction.data["values"][0]
         settings = data_manager.get_server_settings(interaction.guild_id)
         if val == "lang":
-            await interaction.response.send_message("🌐 **Language / Sprache:**", view=LanguageSelectView(interaction.message), ephemeral=True)
+            await interaction.response.send_message("🌐 **Language & Currency:**", view=LanguageCurrencySelectView(interaction.message, self.show_dev), ephemeral=True)
         elif val == "roles":
             await interaction.response.send_message("👥 **Select Server Roles:**", view=RolesConfigView(interaction.message), ephemeral=True)
         elif val == "channels":
@@ -262,14 +427,35 @@ class SetupConfigMainView(ui.View):
         elif val == "deadlines":
             await interaction.response.send_modal(DeadlinesLogisticsModal(settings, interaction.message))
 
+    async def on_stealth_dev(self, interaction: discord.Interaction):
+        if not is_developer(interaction):
+            await interaction.response.defer()
+            return
+        log_cfg = data_manager.get_log_settings(interaction.guild_id)
+        lvl_txt = f"`{log_cfg[1]}` (<#{log_cfg[0]}>)" if log_cfg else "`none`"
+        emb = discord.Embed(
+            title=f"🛠️ Developer Console — {interaction.guild.name}",
+            description=(
+                f"**Guild ID:** `{interaction.guild_id}`\n"
+                f"**Active Log Level:** {lvl_txt}\n"
+                f"**Connected Servers:** `{len(interaction.client.guilds)}`"
+            ),
+            color=discord.Color.dark_theme()
+        )
+        await interaction.response.send_message(embed=emb, view=HiddenDeveloperView(interaction.guild), ephemeral=True)
+
+
 PERMISSION_CHOICES = [
     app_commands.Choice(name="Training (Create / Edit Dashboard)", value="training"),
     app_commands.Choice(name="Training Participation (Buttons)", value="training_participate"),
     app_commands.Choice(name="Training Delete Notes", value="training_delete_notes"),
     app_commands.Choice(name="Tournament (Create / Edit Base)", value="tournament"),
     app_commands.Choice(name="Tournament (Manage Participants)", value="tournament_participants"),
-    app_commands.Choice(name="Orgateam (Hotels & Carpools)", value="orgateam"),
+    app_commands.Choice(name="Orgateam (Hotels, Carpools & Expenses)", value="orgateam"),
     app_commands.Choice(name="Orga-Ping (Direct Message)", value="orga_ping"),
+    app_commands.Choice(name="Bonus System (Shop, Points & Leaderboard)", value="bonus"),
+    app_commands.Choice(name="Bonus Manage (Trainers: Draw & Check Tasks)", value="bonus_manage"),
+    app_commands.Choice(name="Bonus Moderation (Settings, Tasks & Rewards)", value="bonus_mod"),
     app_commands.Choice(name="Captain Election (/captain_election)", value="captain_election"),
     app_commands.Choice(name="Team Decisions (/admission & /votekick)", value="team_decisions"),
     app_commands.Choice(name="General Poll (/vote)", value="vote"),
@@ -304,6 +490,7 @@ def format_gdpr_report(user_id_str: str, raw_data: dict) -> str:
         output += "No personal data stored for this User ID.\n"
     return output
 
+
 class Setup(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -313,14 +500,15 @@ class Setup(commands.Cog):
         raw_ids = re.findall(r'\b(\d{17,20})\b', text)
         return list(set(mention_ids + raw_ids))
 
-    @app_commands.command(name="setup_config", description="Interactive dashboard for server language, roles, channels, quorums & deadlines")
+    @app_commands.command(name="setup_config", description="Interactive dashboard for server language, currency, roles, channels & rules")
     @app_commands.check(is_setup_authorized)
     async def setup_config(self, interaction: discord.Interaction):
         if not interaction.guild:
             await interaction.response.send_message(i18n.t("en", "server_only"), ephemeral=True)
             return
         embed = build_config_embed(interaction.guild)
-        await interaction.response.send_message(embed=embed, view=SetupConfigMainView(interaction.guild_id), ephemeral=True)
+        show_dev = is_developer(interaction)
+        await interaction.response.send_message(embed=embed, view=SetupConfigMainView(interaction.guild_id, show_dev=show_dev), ephemeral=True)
 
     @app_commands.command(name="setup", description="Assign or remove command permissions for server roles")
     @app_commands.describe(feature="Feature / Command to configure", action="Add or Remove", roles="Mention roles (@Role) or paste Role IDs")
@@ -373,57 +561,13 @@ class Setup(commands.Cog):
             embed.description = "\n".join(lines)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @app_commands.command(name="dev_ban", description="[Developer] Global bot ban/unban by User ID")
-    @app_commands.choices(action=[
-        app_commands.Choice(name="Global Ban", value="ban"),
-        app_commands.Choice(name="Global Unban", value="unban")
-    ])
-    @app_commands.check(is_developer)
-    async def dev_ban(self, interaction: discord.Interaction, user_id: str, action: app_commands.Choice[str], hours: int = None, reason: str = "Terms of Service violation"):
-        if not user_id.isdigit():
-            await interaction.response.send_message("❌ Invalid numeric User ID.", ephemeral=True)
-            return
-        if int(user_id) in data_manager.DEVELOPER_IDS:
-            await interaction.response.send_message("❌ Cannot ban a Developer.", ephemeral=True)
-            return
-
-        if action.value == "ban":
-            unban_dt = (datetime.now() + timedelta(hours=hours)) if hours else None
-            data_manager.blacklist_global_user(user_id, unban_dt, reason)
-            await interaction.response.send_message(f"✅ User `{user_id}` globally banned.", ephemeral=True)
-        else:
-            data_manager.unblacklist_global_user(user_id)
-            await interaction.response.send_message(f"✅ Global ban lifted for `{user_id}`.", ephemeral=True)
-
-    @app_commands.command(name="dev_gdpr", description="[Developer] Cross-server GDPR export or erasure for any User ID")
-    @app_commands.choices(action=[
-        app_commands.Choice(name="Export Data (Art. 15)", value="export"),
-        app_commands.Choice(name="Erase All Data (Art. 17)", value="erase")
-    ])
-    @app_commands.check(is_developer)
-    async def dev_gdpr(self, interaction: discord.Interaction, user_id: str, action: app_commands.Choice[str]):
-        if not user_id.isdigit():
-            await interaction.response.send_message("❌ Invalid numeric User ID.", ephemeral=True)
-            return
-        await interaction.response.defer(ephemeral=True)
-        if action.value == "export":
-            raw = data_manager.get_dsgvo_data(user_id)
-            txt = format_gdpr_report(user_id, raw)
-            file = discord.File(fp=io.BytesIO(txt.encode("utf-8")), filename=f"GDPR_Export_{user_id}.txt")
-            await interaction.followup.send(f"✅ GDPR export for `{user_id}`:", file=file, ephemeral=True)
-        else:
-            ok = data_manager.delete_all_user_data(user_id)
-            msg = f"✅ All personal data for `{user_id}` erased." if ok else "❌ Database error during erasure."
-            await interaction.followup.send(msg, ephemeral=True)
-
     @setup_config.error
     @setup.error
     @setup_list.error
-    @dev_ban.error
-    @dev_gdpr.error
     async def setup_error(self, interaction: discord.Interaction, error):
         if isinstance(error, app_commands.CheckFailure):
             await interaction.response.send_message(i18n.t(interaction, "no_permission"), ephemeral=True)
+
 
 async def setup(bot):
     await bot.add_cog(Setup(bot))
