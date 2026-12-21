@@ -10,13 +10,11 @@ LOCALE_MAP = {
     discord.Locale.japanese: "ja",
 }
 
-# 1. SLASH COMMAND NAMEN (kleingeschrieben, ohne Leerzeichen, max. 32 Zeichen; Unicode inkl. Kanji/Kana erlaubt)
+# 1. SLASH COMMAND NAMEN (kleingeschrieben, ohne Leerzeichen, max. 32 Zeichen)
 CMD_NAMES = {
     "setup_config":              {"de": "setup_konfig",          "cs": "nastaveni_serveru",     "it": "config_server",       "ja": "サーバー設定"},
     "setup":                     {"de": "setup",                 "cs": "opravneni",             "it": "permessi",            "ja": "権限設定"},
     "setup_list":                {"de": "setup_liste",           "cs": "opravneni_seznam",      "it": "lista_permessi",      "ja": "権限一覧"},
-    "dev_ban":                   {"de": "dev_bann",              "cs": "dev_blokace",           "it": "dev_blocco",          "ja": "dev_ban"},
-    "dev_gdpr":                  {"de": "dev_dsgvo",             "cs": "dev_gdpr",              "it": "dev_gdpr",            "ja": "dev_gdpr"},
     "captain_election":          {"de": "captainwahl",           "cs": "volba_kapitana",        "it": "elezione_capitano",   "ja": "キャプテン選挙"},
     "admission":                 {"de": "aufnahme",              "cs": "prijeti",               "it": "ammissione",          "ja": "加入投票"},
     "votekick":                  {"de": "votekick",              "cs": "vylouceni",             "it": "espulsione",          "ja": "除名投票"},
@@ -28,9 +26,8 @@ CMD_NAMES = {
     "pardon":                    {"de": "entsperren",            "cs": "odblokovat",            "it": "sblocca",             "ja": "制限解除"},
     "send_training_guest_panel": {"de": "gast_panel_senden",     "cs": "panel_pro_hosty",       "it": "pannello_ospiti",     "ja": "ゲスト申請パネル設置"},
     "training":                  {"de": "training",              "cs": "trenink",               "it": "allenamento",         "ja": "トレーニング"},
+    "bonus":                     {"de": "bonus",                 "cs": "bonus",                 "it": "bonus",               "ja": "ボーナス"},
     "tournament":                {"de": "turnier",               "cs": "turnaj",                "it": "torneo",              "ja": "大会"},
-    "tournament_manual":         {"de": "turnier_manuell",       "cs": "turnaj_rucne",          "it": "torneo_manuale",      "ja": "大会手動作成"},
-    "tournament_update_old":     {"de": "turniere_aktualisieren","cs": "aktualizovat_turnaje",  "it": "aggiorna_tornei",     "ja": "大会一括更新"},
     "orga_dashboard":            {"de": "orga_dashboard",        "cs": "orga_dashboard",        "it": "orga_dashboard",      "ja": "運営パネル"},
     "hotel_add":                 {"de": "hotel_hinzufuegen",     "cs": "hotel_pridat",          "it": "aggiungi_hotel",      "ja": "ホテル追加"},
     "hotel_list":                {"de": "hotel_liste",           "cs": "hotel_seznam",          "it": "lista_hotel",         "ja": "ホテル一覧"},
@@ -43,6 +40,7 @@ CMD_NAMES = {
     "reminder_delete":           {"de": "erinnerung_loeschen",   "cs": "pripominka_smazat",     "it": "elimina_promemoria",  "ja": "リマインダー削除"},
     "reminder_edit":             {"de": "erinnerung_bearbeiten", "cs": "pripominka_upravit",    "it": "modifica_promemoria", "ja": "リマインダー編集"},
     "reminder_list":             {"de": "erinnerungen",          "cs": "pripominky",            "it": "lista_promemoria",    "ja": "リマインダー一覧"},
+    "bugs":                      {"de": "bugs",                  "cs": "chyby",                 "it": "bug",                 "ja": "バグ報告"},
     "help":                      {"de": "hilfe",                 "cs": "napoveda",              "it": "aiuto",               "ja": "ヘルプ"},
 }
 
@@ -58,10 +56,10 @@ CTX_MENU_NAMES = {
 # 3. SLASH COMMAND BESCHREIBUNGEN (max. 100 Zeichen)
 CMD_DESCRIPTIONS = {
     "setup_config": {
-        "de": "Interaktives Dashboard für Sprache, Rollen, Kanäle, Wahlregeln & Fristen",
-        "cs": "Interaktivní panel pro jazyk, role, kanály, pravidla hlasování a uzávěrky",
-        "it": "Pannello interattivo per lingua, ruoli, canali, regole di voto e scadenze",
-        "ja": "言語・ロール・チャンネル・投票ルール・締切を設定する管理パネルを開きます",
+        "de": "Interaktives Dashboard für Sprache, Währung, Rollen, Kanäle, Wahlregeln & Fristen",
+        "cs": "Interaktivní panel pro jazyk, měnu, role, kanály, pravidla hlasování a uzávěrky",
+        "it": "Pannello interattivo per lingua, valuta, ruoli, canali, regole di voto e scadenze",
+        "ja": "言語・通貨・ロール・チャンネル・投票ルール・締切を設定する管理パネルを開きます",
     },
     "setup": {
         "de": "Weist Server-Rollen Berechtigungen für bestimmte Befehle zu oder entzieht sie",
@@ -75,23 +73,11 @@ CMD_DESCRIPTIONS = {
         "it": "Mostra i ruoli autorizzati per una specifica categoria di comandi",
         "ja": "指定した機能に対して許可されているロール一覧を表示します",
     },
-    "dev_ban": {
-        "de": "[Developer] Globale Bot-Sperre per User-ID verwalten",
-        "cs": "[Vývojář] Globální blokace/odblokování uživatele podle ID",
-        "it": "[Sviluppatore] Gestisci blocco globale del bot tramite ID utente",
-        "ja": "[開発者専用] ユーザーIDによるグローバルBot利用制限を管理します",
-    },
-    "dev_gdpr": {
-        "de": "[Developer] Serverübergreifender DSGVO-Export oder Löschung per User-ID",
-        "cs": "[Vývojář] GDPR export nebo výmaz dat pro libovolné User ID",
-        "it": "[Sviluppatore] Esportazione o cancellazione GDPR tramite ID utente",
-        "ja": "[開発者専用] 任意のユーザーIDのGDPRデータ出力・完全削除を実行します",
-    },
     "captain_election": {
         "de": "Startet eine anonyme Captain-Wahl nach den Regeln dieses Servers",
         "cs": "Spustí anonymní volbu kapitána podle pravidel serveru",
         "it": "Avvia un'elezione anonima del capitano secondo le regole del server",
-        "ja": "サーバースールに基づき匿名のキャプテン選挙を開始します",
+        "ja": "サーバールールに基づき匿名のキャプテン選挙を開始します",
     },
     "admission": {
         "de": "Startet eine anonyme Abstimmung über eine Team-Aufnahme",
@@ -148,10 +134,16 @@ CMD_DESCRIPTIONS = {
         "ja": "練習に参加したい外部ゲスト向けの申請ボタンパネルを設置します",
     },
     "training": {
-        "de": "Öffnet die Trainings-Zentrale (Erstellen, Bearbeiten, Gäste & Teilnehmer)",
-        "cs": "Otevře správu tréninků (vytváření, úpravy, účastníci a hosté)",
-        "it": "Apre il pannello di gestione allenamenti, partecipanti e ospiti",
-        "ja": "練習の作成・編集・中止および参加者・ゲストの管理パネルを開きます",
+        "de": "Öffnet die Trainings-Zentrale (Erstellen, Bearbeiten, Gäste & Aufgaben)",
+        "cs": "Otevře správu tréninků (vytváření, úpravy, účastníci, hosté a úkoly)",
+        "it": "Apre il pannello di gestione allenamenti, partecipanti, ospiti e compiti",
+        "ja": "練習の作成・編集・中止および参加者・ゲスト・タスクの管理パネルを開きます",
+    },
+    "bonus": {
+        "de": "Öffnet das Bonussystem (Punkte, Streaks, Belohnungs-Shop & Aufgaben)",
+        "cs": "Otevře bonusový systém (body, série, obchod s odměnami a úkoly)",
+        "it": "Apre il sistema bonus (punti, serie, negozio premi e compiti)",
+        "ja": "ボーナス＆ストリークシステム（ポイント・報酬ショップ・ランキング）を開きます",
     },
     "tournament": {
         "de": "Zentrale Steuerung für Turniere, Liga-Serien und Teilnehmer",
@@ -159,23 +151,11 @@ CMD_DESCRIPTIONS = {
         "it": "Pannello centrale per tornei, campionati a giornate e partecipanti",
         "ja": "大会・リーグ戦の作成・編集および参加者の管理センターを開きます",
     },
-    "tournament_manual": {
-        "de": "Erstellt ein Turnier direkt per Befehl im aktuellen oder gewählten Kanal",
-        "cs": "Vytvoří turnaj přímo příkazem v aktuálním nebo zvoleném kanálu",
-        "it": "Crea un torneo direttamente nel canale attuale o specificato",
-        "ja": "現在のチャンネルまたは指定チャンネルに直接大会を作成します",
-    },
-    "tournament_update_old": {
-        "de": "Aktualisiert bestehende Turnier-Nachrichten (Dev: global | Admin: eigener Server)",
-        "cs": "Aktualizuje zprávy turnajů (Vývojář: globálně | Admin: vlastní server)",
-        "it": "Aggiorna i messaggi dei tornei (Dev: globale | Admin: proprio server)",
-        "ja": "既存の大会メッセージとボタンを最新状態に一括更新します",
-    },
     "orga_dashboard": {
-        "de": "Öffnet das Hotel- und Fahrgemeinschafts-Dashboard für ein Turnier",
-        "cs": "Otevře plánovací Orga panel (hotely a auta) pro vybraný turnaj",
-        "it": "Apre la dashboard Orga (hotel e auto) per un torneo",
-        "ja": "大会のホテル部屋割り＆配車計画ダッシュボードを開きます",
+        "de": "Öffnet das Hotel-, Fahrgemeinschafts- & Kosten-Dashboard für ein Turnier",
+        "cs": "Otevře plánovací Orga panel (hotely, auta a náklady) pro vybraný turnaj",
+        "it": "Apre la dashboard Orga (hotel, auto e spese) per un torneo",
+        "ja": "大会のホテル部屋割り・配車・費用精算ダッシュボードを開きます",
     },
     "hotel_add": {
         "de": "Fügt ein Hotel zum Server-Katalog hinzu",
@@ -243,6 +223,12 @@ CMD_DESCRIPTIONS = {
         "it": "Mostra tutti i tuoi promemoria attivi",
         "ja": "現在有効な個人リマインダーの一覧を表示します",
     },
+    "bugs": {
+        "de": "Meldet einen Fehler im Bot oder zeigt bereits bekannte offene Bugs an",
+        "cs": "Nahlásí chybu v botovi nebo zobrazí již známé otevřené chyby",
+        "it": "Segnala un bug del bot o mostra i problemi aperti già noti",
+        "ja": "Botの不具合を報告するか、既知の未解決バグ一覧を確認します",
+    },
     "help": {
         "de": "Zeigt eine Übersicht aller Befehle, Funktionen und Berechtigungen",
         "cs": "Zobrazí přehled všech příkazů, funkcí a oprávnění",
@@ -256,8 +242,6 @@ PARAM_NAMES = {
     "feature":          {"de": "funktion",         "cs": "funkce",            "it": "funzione",          "ja": "機能"},
     "action":           {"de": "aktion",           "cs": "akce",              "it": "azione",            "ja": "操作"},
     "roles":            {"de": "rollen",           "cs": "role",              "it": "ruoli",             "ja": "ロール"},
-    "user_id":          {"de": "nutzer_id",        "cs": "id_uzivatele",      "it": "id_utente",         "ja": "ユーザーid"},
-    "hours":            {"de": "stunden",          "cs": "hodiny",            "it": "ore",               "ja": "時間"},
     "reason":           {"de": "grund",            "cs": "duvod",             "it": "motivo",            "ja": "理由"},
     "title":            {"de": "titel",            "cs": "nazev",             "it": "titolo",            "ja": "タイトル"},
     "deadline_hours":   {"de": "frist_stunden",    "cs": "uzaverka_hodiny",   "it": "scadenza_ore",      "ja": "締切時間"},
@@ -270,9 +254,7 @@ PARAM_NAMES = {
     "trainer_channel":  {"de": "trainer_kanal",    "cs": "kanal_treneru",     "it": "canale_allenatori", "ja": "通知先チャンネル"},
     "panel_language":   {"de": "panel_sprache",    "cs": "jazyk_panelu",      "it": "lingua_pannello",   "ja": "パネル言語"},
     "image":            {"de": "bild",             "cs": "obrazek",           "it": "immagine",          "ja": "画像"},
-    "description":      {"de": "beschreibung",     "cs": "popis",             "it": "descrizione",       "ja": "説明"},
-    "location":         {"de": "ort",              "cs": "misto",             "it": "luogo",             "ja": "開催地"},
-    "channel_name":     {"de": "kanalname",        "cs": "nazev_kanalu",      "it": "nome_canale",       "ja": "チャンネル名"},
+    "screenshot":       {"de": "screenshot",       "cs": "snimek",            "it": "screenshot",        "ja": "スクリーンショット"},
     "tournament_id":    {"de": "turnier_id",       "cs": "id_turnaje",        "it": "id_torneo",         "ja": "大会id"},
     "city":             {"de": "stadt",            "cs": "mesto",             "it": "citta",             "ja": "都市"},
     "link":             {"de": "link",             "cs": "odkaz",             "it": "link",              "ja": "リンク"},
@@ -289,11 +271,12 @@ PARAM_NAMES = {
     "new_time":         {"de": "neue_uhrzeit",     "cs": "novy_cas",          "it": "nuova_ora",         "ja": "新しい時刻"},
 }
 
+
 def _sanitize_slug(val: str) -> str:
-    """Erlaubt Kleinbuchstaben, Zahlen, '-', '_' sowie Unicode-Schriftzeichen (z. B. Kanji/Kana) gemäß Discord-API."""
     clean = val.lower().strip().replace(" ", "_")
     clean = re.sub(r"[^\w-]", "", clean, flags=re.UNICODE)
     return clean[:32] or "cmd"
+
 
 class LaserbotCommandTranslator(app_commands.Translator):
     async def translate(

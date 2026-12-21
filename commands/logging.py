@@ -1,16 +1,156 @@
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 import datetime
 import traceback
+import sys
+import re
+from collections import deque
 import data_manager
 import i18n
 
-DEV_ONLY_LOG_LEVELS = ('server', 'error', 'full', 'console', 'trace')
+ANSI_ESCAPE_RE = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+
+
+class ConsoleStreamMirror:
+    """Spiegelt print()- und stderr-Ausgaben normal ins Panel und puffert sie für aktive 'console'/'trace'-Ziele."""
+    def __init__(self, original_stream, callback, is_stderr=False):
+        self._original = original_stream
+        self._callback = callback
+        self._is_stderr = is_stderr
+        self._buffer = ""
+        self._in_hook = False
+
+    def write(self, data):
+        res = self._original.write(data)
+        if not self._in_hook and data:
+            try:
+                self._in_hook = True
+                self._buffer += str(data)
+                while "\n" in self._buffer:
+                    line, self._buffer = self._buffer.split("\n", 1)
+                    clean = ANSI_ESCAPE_RE.sub("", line).rstrip("\r")
+                    if clean.strip():
+                        self._callback(clean, self._is_stderr)
+            except Exception:
+                pass
+            finally:
+                self._in_hook = False
+        return res
+
+    def flush(self):
+        return self._original.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._original, name)
+
 
 class Logging(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self._console_queue = deque(maxlen=300)
+        self._orig_stdout = None
+        self._orig_stderr = None
+        self._sending_console = False
+
+    async def cog_load(self):
+        if not isinstance(sys.stdout, ConsoleStreamMirror):
+            self._orig_stdout = sys.stdout
+            sys.stdout = ConsoleStreamMirror(self._orig_stdout, self._on_console_line, is_stderr=False)
+        if not isinstance(sys.stderr, ConsoleStreamMirror):
+            self._orig_stderr = sys.stderr
+            sys.stderr = ConsoleStreamMirror(self._orig_stderr, self._on_console_line, is_stderr=True)
+
+        if not self.console_flush_loop.is_running():
+            self.console_flush_loop.start()
+
+    async def cog_unload(self):
+        self.console_flush_loop.cancel()
+        if self._orig_stdout is not None:
+            sys.stdout = self._orig_stdout
+            self._orig_stdout = None
+        if self._orig_stderr is not None:
+            sys.stderr = self._orig_stderr
+            self._orig_stderr = None
+
+    def _write_raw_console(self, text: str):
+        target = self._orig_stdout or sys.__stdout__
+        try:
+            target.write(text + "\n")
+            target.flush()
+        except Exception:
+            pass
+
+    def _on_console_line(self, line: str, is_stderr: bool):
+        if self._sending_console:
+            return
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        prefix = "[ERR]" if is_stderr else "[OUT]"
+        self._console_queue.append(f"[{ts}] {prefix} {line}")
+
+    def enqueue_console_input(self, cmd_line: str):
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        self._console_queue.append(f"[{ts}] [CMD] > {cmd_line}")
+
+    @tasks.loop(seconds=2.0)
+    async def console_flush_loop(self):
+        if not self._console_queue:
+            return
+
+        targets = data_manager.get_console_log_targets()
+        if not targets:
+            self._console_queue.clear()
+            return
+
+        chunks = []
+        current_lines = []
+        current_len = 0
+
+        while self._console_queue:
+            line = self._console_queue.popleft()
+            if len(line) > 1500:
+                line = line[:1497] + "..."
+            if current_len + len(line) + 1 > 3800 and current_lines:
+                chunks.append("\n".join(current_lines))
+                current_lines = [line]
+                current_len = len(line)
+            else:
+                current_lines.append(line)
+                current_len += len(line) + 1
+
+        if current_lines:
+            chunks.append("\n".join(current_lines))
+
+        self._sending_console = True
+        try:
+            for chunk in chunks:
+                has_err = "[ERR]" in chunk or "Traceback" in chunk or "❌" in chunk
+                emb_color = discord.Color.red() if has_err else discord.Color.dark_theme()
+                embed = discord.Embed(
+                    title="🖥️ Console",
+                    description=f"```txt\n{chunk}\n```",
+                    color=emb_color,
+                    timestamp=datetime.datetime.now()
+                )
+                embed.set_footer(text="Log-Type: CONSOLE")
+
+                for guild_id, channel_id, _lvl in targets:
+                    guild = self.bot.get_guild(int(guild_id)) if str(guild_id).isdigit() else None
+                    if not guild:
+                        continue
+                    channel = guild.get_channel(int(channel_id)) if str(channel_id).isdigit() else None
+                    if not channel:
+                        continue
+                    try:
+                        await channel.send(embed=embed)
+                    except Exception as e:
+                        self._write_raw_console(f"Console-Log Send Failed ({guild_id}): {e}")
+        finally:
+            self._sending_console = False
+
+    @console_flush_loop.before_loop
+    async def before_console_flush(self):
+        await self.bot.wait_until_ready()
 
     async def log_to_guild(self, guild, log_type, title, description, color=discord.Color.light_grey(), fields=None):
         if not guild:
@@ -49,10 +189,9 @@ class Logging(commands.Cog):
                     embed.add_field(name=n, value=v, inline=False)
             await channel.send(embed=embed)
         except Exception as e:
-            print(f"Logging Failed: {e}")
+            self._write_raw_console(f"Logging Failed: {e}")
 
     async def log_error(self, guild: discord.Guild, source: str, error_message: str):
-        """Sendet einen abgefangenen Fehler-Log auf dem eigenständigen 'error'-Level."""
         safe_error = str(error_message)[:4000]
         description = f"**Source:** {source}\n\n**Error:**\n```py\n{safe_error}\n```"
         await self.log_to_guild(guild, "error", "🚨 SYSTEM ERROR", description, discord.Color.brand_red(), None)
@@ -70,24 +209,19 @@ class Logging(commands.Cog):
         data_manager.set_log_settings(i.guild.id, channel.id, lvl)
         await i.response.send_message(f"✅ Log channel set to {channel.mention} (Current level: `{lvl}`).", ephemeral=True)
 
+    # Öffentliche Choices: Nur noch leichte Bot-Level!
+    # Datenintensive & Dev-exklusive Level (server, full, console, trace) sind komplett versteckt (nur via Konsole / Dev-Dot aktivierbar).
     @app_commands.command(name="log_level", description="Configures the detail level for the server log channel")
     @app_commands.choices(level=[
         app_commands.Choice(name="❌ None (Off)", value="none"),
         app_commands.Choice(name="🤖 Bot (Commands + Interactions)", value="bot"),
-        app_commands.Choice(name="Commands only", value="commands"),
-        app_commands.Choice(name="Interactions only", value="interactions"),
-        app_commands.Choice(name="[Dev] Server Audit", value="server"),
-        app_commands.Choice(name="[Dev] 🚨 Error (Caught Errors)", value="error"),
-        app_commands.Choice(name="[Dev] Full (Cmds + Inter. + Server + Error)", value="full"),
-        app_commands.Choice(name="[Dev] Console (Uncaught Tracebacks)", value="console"),
-        app_commands.Choice(name="[Dev] Trace (Debug)", value="trace")
+        app_commands.Choice(name="▶️ Commands only", value="commands"),
+        app_commands.Choice(name="🖱️ Interactions only", value="interactions"),
+        app_commands.Choice(name="🚨 Errors only", value="error"),
     ])
     async def log_level(self, i: discord.Interaction, level: app_commands.Choice[str]):
         if not i.guild:
             await i.response.send_message(i18n.t("en", "server_only"), ephemeral=True)
-            return
-        if level.value in DEV_ONLY_LOG_LEVELS and i.user.id not in data_manager.DEVELOPER_IDS:
-            await i.response.send_message("⛔ The selected log level (`server`, `error`, `full`, `console`, `trace`) is restricted to Bot Developers.", ephemeral=True)
             return
         if not (i.user.guild_permissions.administrator or i.user.id in data_manager.DEVELOPER_IDS):
             await i.response.send_message(i18n.t(i, "no_permission"), ephemeral=True)
@@ -128,6 +262,11 @@ class Logging(commands.Cog):
 
     @commands.Cog.listener()
     async def on_audit_log_entry_create(self, e: discord.AuditLogEntry):
+        # Spart unnötige Arbeit, wenn der Server gar kein 'server'/'full'/'trace'-Logging per Konsole aktiviert hat
+        settings = data_manager.get_log_settings(e.guild.id)
+        if not settings or settings[1].lower() not in ('server', 'full', 'trace'):
+            return
+
         f = []
         if hasattr(e, 'changes'):
             c_str = ""
@@ -153,6 +292,7 @@ class Logging(commands.Cog):
             return
         tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))[:1000]
         await self.log_to_guild(i.guild, "console", "⚠️ Unhandled Error", f"Cmd: {i.command.name if i.command else '?'}\nErr: {e}", discord.Color.red(), [("Trace", f"```py\n{tb}```")])
+
 
 async def setup(bot):
     await bot.add_cog(Logging(bot))

@@ -8,15 +8,24 @@ load_dotenv()
 
 BOT_NAME = os.getenv('BOT_NAME', 'Laserbot')
 
-# Developer IDs (ehemals SUPER_USER_IDS)
 _env_devs = os.getenv('DEVELOPER_IDS', '')
 if _env_devs.strip():
     DEVELOPER_IDS = [int(x.strip()) for x in _env_devs.split(',') if x.strip().isdigit()]
 else:
     DEVELOPER_IDS = [322457841149411328, 734721876726775830, 491648861501259777]
 
+SUPPORTED_CURRENCIES = {
+    "EUR": ("€", 2, "after"),
+    "CZK": ("Kč", 2, "after"),
+    "JPY": ("¥", 0, "before"),
+    "USD": ("$", 2, "before"),
+    "GBP": ("£", 2, "before"),
+    "CHF": ("CHF", 2, "after"),
+}
+
 DEFAULT_SERVER_SETTINGS = {
     "language": "en",
+    "currency": "EUR",
     "team_role_id": None,
     "observer_role_id": None,
     "guest_role_id": None,
@@ -63,11 +72,12 @@ def init_db():
         conn = get_main_db_connection()
         c = conn.cursor()
 
-        # 1. Zentrale Server-Konfiguration (Multi-Tenancy)
+        # 1. Zentrale Server-Konfiguration
         c.execute("""
             CREATE TABLE IF NOT EXISTS server_settings (
                 guild_id VARCHAR(50) PRIMARY KEY,
                 language VARCHAR(10) DEFAULT 'en',
+                currency VARCHAR(10) DEFAULT 'EUR',
                 team_role_id VARCHAR(50) DEFAULT NULL,
                 observer_role_id VARCHAR(50) DEFAULT NULL,
                 guest_role_id VARCHAR(50) DEFAULT NULL,
@@ -89,8 +99,12 @@ def init_db():
                 google_sheet_url VARCHAR(500) DEFAULT NULL
             )
         """)
+        try:
+            c.execute("ALTER TABLE server_settings ADD COLUMN currency VARCHAR(10) DEFAULT 'EUR'")
+        except:
+            pass
 
-        # 2. Events & Teilnahmen (strikt nach guild_id + custom_id getrennt)
+        # 2. Events & Teilnahmen
         c.execute("""
             CREATE TABLE IF NOT EXISTS tournament_events (
                 guild_id VARCHAR(50),
@@ -125,9 +139,15 @@ def init_db():
                 channel_id VARCHAR(50),
                 message_id VARCHAR(50),
                 reminder_sent BOOLEAN DEFAULT FALSE,
+                tasks_drawn BOOLEAN DEFAULT FALSE,
                 PRIMARY KEY (guild_id, custom_id)
             )
         """)
+        try:
+            c.execute("ALTER TABLE training_events ADD COLUMN tasks_drawn BOOLEAN DEFAULT FALSE")
+        except:
+            pass
+
         c.execute("""
             CREATE TABLE IF NOT EXISTS trainings (
                 guild_id VARCHAR(50),
@@ -163,7 +183,7 @@ def init_db():
             )
         """)
 
-        # 4. Profile & Abwesenheiten (Captain-Status pro Server, Reisedaten/Urlaub global pro User)
+        # 4. Profile & Abwesenheiten
         c.execute("""
             CREATE TABLE IF NOT EXISTS member_guild_profiles (
                 guild_id VARCHAR(50),
@@ -197,7 +217,7 @@ def init_db():
             )
         """)
 
-        # 5. Reiselogistik & Hotels (strikt nach guild_id getrennt)
+        # 5. Reiselogistik & Hotels
         c.execute("""
             CREATE TABLE IF NOT EXISTS hotels (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -318,7 +338,6 @@ def init_db():
                 last_export DATETIME
             )
         """)
-
         c.execute("""
             CREATE TABLE IF NOT EXISTS guild_maintenance_log (
                 guild_id VARCHAR(50),
@@ -328,12 +347,136 @@ def init_db():
             )
         """)
 
+        # 7. NEU: Turnier-Ausgaben & Splitwise (strikt pro guild_id + custom_id isoliert)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS tournament_expenses (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                custom_id VARCHAR(50),
+                title VARCHAR(120),
+                category VARCHAR(40),
+                payer_id VARCHAR(50),
+                payer_name VARCHAR(100),
+                total_cents INT,
+                payment_mode VARCHAR(20) DEFAULT 'split',
+                created_by VARCHAR(50),
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS tournament_expense_shares (
+                expense_id INT,
+                user_id VARCHAR(50),
+                user_name VARCHAR(100),
+                share_cents INT,
+                onsite_paid BOOLEAN DEFAULT FALSE,
+                PRIMARY KEY (expense_id, user_id)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS tournament_expense_settlements (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                custom_id VARCHAR(50),
+                from_user_id VARCHAR(50),
+                from_user_name VARCHAR(100),
+                to_user_id VARCHAR(50),
+                to_user_name VARCHAR(100),
+                amount_cents INT,
+                confirmed_by VARCHAR(50),
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 8. NEU: Konfigurierbares Bonussystem (komplett ohne feste Vorlagen)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bonus_settings (
+                guild_id VARCHAR(50) PRIMARY KEY,
+                enabled BOOLEAN DEFAULT TRUE,
+                auto_draw BOOLEAN DEFAULT FALSE,
+                min_members_for_draw INT DEFAULT 3,
+                streak_cap INT DEFAULT 5,
+                streak_role_id VARCHAR(50) DEFAULT NULL,
+                streak_role_min INT DEFAULT 3,
+                announce_channel_id VARCHAR(50) DEFAULT NULL,
+                shop_log_channel_id VARCHAR(50) DEFAULT NULL,
+                announce_enabled BOOLEAN DEFAULT TRUE
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bonus_task_catalog (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                task_name VARCHAR(120),
+                min_members INT DEFAULT 1
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bonus_users (
+                guild_id VARCHAR(50),
+                user_id VARCHAR(50),
+                points INT DEFAULT 0,
+                current_streak INT DEFAULT 0,
+                best_streak INT DEFAULT 0,
+                total_earned INT DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bonus_training_tasks (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                training_custom_id VARCHAR(50),
+                task_name VARCHAR(120),
+                user_id VARCHAR(50),
+                user_name VARCHAR(100),
+                status VARCHAR(20) DEFAULT 'pending',
+                points_awarded INT DEFAULT 0
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bonus_rewards (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                name VARCHAR(100),
+                cost INT,
+                description VARCHAR(255),
+                requires_note BOOLEAN DEFAULT FALSE
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bonus_redemptions (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                user_id VARCHAR(50),
+                user_name VARCHAR(100),
+                reward_name VARCHAR(100),
+                cost INT,
+                note VARCHAR(255),
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 9. NEU: GitHub Bug-Tracker (nur für Abschluss-DM an den Melder)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS bug_reports (
+                issue_number INT PRIMARY KEY,
+                guild_id VARCHAR(50),
+                user_id VARCHAR(50),
+                user_lang VARCHAR(10) DEFAULT 'en',
+                title VARCHAR(200),
+                area VARCHAR(100),
+                status VARCHAR(20) DEFAULT 'open',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         conn.commit()
         c.close()
         conn.close()
-        print("Main DB initialized (Multi-Tenant ready).")
+        print("Main DB initialized (Multi-Tenant v2.4 ready).")
 
-        # Vote DB (Anonyme Wahlen)
+        # Vote DB
         try:
             conn_v = get_vote_db_connection()
             c_v = conn_v.cursor()
@@ -415,7 +558,6 @@ def update_server_settings(guild_id, **kwargs) -> bool:
         return False
 
 def is_member_observer(member) -> bool:
-    """Prüft anhand der Server-Konfiguration, ob ein Mitglied die Observer-Rolle trägt."""
     if not member or not hasattr(member, "guild") or not hasattr(member, "roles"):
         return False
     settings = get_server_settings(member.guild.id)
@@ -425,7 +567,6 @@ def is_member_observer(member) -> bool:
     return any(str(r.id) == str(obs_role_id) for r in member.roles)
 
 def is_member_team(member) -> bool:
-    """Prüft, ob ein Mitglied die konfigurierte Haupt-Teamrolle des Servers besitzt."""
     if not member or not hasattr(member, "guild") or not hasattr(member, "roles"):
         return False
     settings = get_server_settings(member.guild.id)
@@ -434,7 +575,6 @@ def is_member_team(member) -> bool:
         return False
     return any(str(r.id) == str(team_role_id) for r in member.roles)
 
-# Kompatibilitäts-Wrapper für Gäste-Rolle (nutzt nun direkt server_settings)
 def set_guest_settings(guild_id, role_id=None, default_days=None):
     updates = {}
     if role_id == "CLEAR":
@@ -488,12 +628,30 @@ def set_log_settings(guild_id, channel_id, level):
         conn.commit(); cu.close(); conn.close(); return True
     except: return False
 
+def update_log_level_only(guild_id, level) -> tuple[bool, str]:
+    """Aktualisiert das Log-Level eines Servers (für Konsole / verstecktes Dev-Menü)."""
+    curr = get_log_settings(guild_id)
+    if not curr or not curr[0]:
+        return False, "No log channel configured on this server yet (/log)."
+    ok = set_log_settings(guild_id, curr[0], level)
+    return (True, str(curr[0])) if ok else (False, "Database error.")
+
 def get_log_settings(guild_id):
     try:
         conn = get_main_db_connection(); cu = conn.cursor()
         cu.execute("SELECT channel_id, log_level FROM server_log_settings WHERE guild_id=%s", (str(guild_id),))
         r = cu.fetchone(); cu.close(); conn.close(); return r
     except: return None
+
+def get_console_log_targets():
+    """Liefert alle Server (guild_id, channel_id, log_level), die Live-Konsolenausgaben empfangen."""
+    try:
+        conn = get_main_db_connection(); cu = conn.cursor()
+        cu.execute("SELECT guild_id, channel_id, log_level FROM server_log_settings WHERE LOWER(log_level) IN ('console', 'trace')")
+        r = cu.fetchall(); cu.close(); conn.close()
+        return r
+    except:
+        return []
 
 # =====================================================================
 # EVENT-IDs, TURNIERE & TRAININGS (STRIKT MIT GUILD_ID)
@@ -663,8 +821,8 @@ def save_training_event(tid, cid, gid, chid, mid):
     try:
         conn = get_main_db_connection(); c = conn.cursor()
         c.execute("""
-            INSERT INTO training_events (guild_id, custom_id, training_id, channel_id, message_id, reminder_sent)
-            VALUES (%s,%s,%s,%s,%s,0)
+            INSERT INTO training_events (guild_id, custom_id, training_id, channel_id, message_id, reminder_sent, tasks_drawn)
+            VALUES (%s,%s,%s,%s,%s,0,0)
             ON DUPLICATE KEY UPDATE training_id=%s, channel_id=%s, message_id=%s
         """, (str(gid), str(cid), tid, str(chid), str(mid), tid, str(chid), str(mid)))
         conn.commit(); c.close(); conn.close()
@@ -782,7 +940,7 @@ def delete_training_note(guild_id, custom_id, user_id):
     except: pass
 
 # =====================================================================
-# ANONYME WAHLEN & ABSTIMMUNGEN (100 % HASHED - KEIN KLARTEXT)
+# ANONYME WAHLEN & ABSTIMMUNGEN (100 % HASHED)
 # =====================================================================
 
 def _anonymize_voter(voter_id, context_id):
@@ -864,7 +1022,6 @@ def get_full_majority_poll_data(guild_id, poll_id):
         r = c.fetchall(); c.close(); conn.close(); return r
     except: return []
 
-# Allgemeine Umfragen (/vote)
 def create_general_poll(guild_id, pid, tit, anon, mv, aid, cid, mid):
     try:
         conn = get_main_db_connection(); c = conn.cursor()
@@ -1290,7 +1447,646 @@ def auto_assign_cars(guild_id, custom_id):
         return False
 
 # =====================================================================
-# GÄSTE-ABLAUFSYSTEM
+# TURNIER KOSTEN & SPLITWISE SYSTEM (STRIKT MIT GUILD_ID ISOLIERT)
+# =====================================================================
+
+def create_tournament_expense(guild_id, custom_id, title, category, payer_id, payer_name, total_cents, payment_mode, created_by, shares):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """INSERT INTO tournament_expenses
+               (guild_id, custom_id, title, category, payer_id, payer_name, total_cents, payment_mode, created_by, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())""",
+            (str(guild_id), str(custom_id), str(title)[:120], str(category)[:40],
+             str(payer_id), str(payer_name)[:100], int(total_cents), str(payment_mode), str(created_by))
+        )
+        expense_id = c.lastrowid
+        for uid, uname, s_cents in shares:
+            c.execute(
+                """INSERT INTO tournament_expense_shares (expense_id, user_id, user_name, share_cents, onsite_paid)
+                   VALUES (%s, %s, %s, %s, FALSE)""",
+                (expense_id, str(uid), str(uname)[:100], int(s_cents))
+            )
+        conn.commit(); c.close(); conn.close()
+        return expense_id
+    except Exception as e:
+        print(f"Create Expense Error: {e}")
+        return None
+
+def get_tournament_expenses_full(guild_id, custom_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """SELECT id, title, category, payer_id, payer_name, total_cents, payment_mode, created_by, created_at
+               FROM tournament_expenses WHERE guild_id=%s AND custom_id=%s ORDER BY id ASC""",
+            (str(guild_id), str(custom_id))
+        )
+        exp_rows = c.fetchall()
+
+        expenses = []
+        for r in exp_rows:
+            eid = r[0]
+            c.execute("SELECT user_id, user_name, share_cents, onsite_paid FROM tournament_expense_shares WHERE expense_id=%s", (eid,))
+            sh_rows = c.fetchall()
+            expenses.append({
+                "id": eid,
+                "title": r[1],
+                "category": r[2],
+                "payer_id": str(r[3]),
+                "payer_name": r[4],
+                "total_cents": int(r[5]),
+                "payment_mode": r[6],
+                "created_by": str(r[7]),
+                "created_at": r[8],
+                "shares": [
+                    {"user_id": str(sr[0]), "user_name": sr[1], "share_cents": int(sr[2]), "onsite_paid": bool(sr[3])}
+                    for sr in sh_rows
+                ]
+            })
+
+        c.execute(
+            """SELECT id, from_user_id, from_user_name, to_user_id, to_user_name, amount_cents, confirmed_by, created_at
+               FROM tournament_expense_settlements WHERE guild_id=%s AND custom_id=%s ORDER BY id ASC""",
+            (str(guild_id), str(custom_id))
+        )
+        set_rows = c.fetchall()
+        settlements = [
+            {
+                "id": sr[0],
+                "from_id": str(sr[1]),
+                "from_name": sr[2],
+                "to_id": str(sr[3]),
+                "to_name": sr[4],
+                "amount_cents": int(sr[5]),
+                "confirmed_by": str(sr[6]),
+                "created_at": sr[7]
+            }
+            for sr in set_rows
+        ]
+        c.close(); conn.close()
+        return expenses, settlements
+    except Exception as e:
+        print(f"Get Expenses Full Error: {e}")
+        return [], []
+
+def delete_tournament_expense(guild_id, expense_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT id FROM tournament_expenses WHERE id=%s AND guild_id=%s", (int(expense_id), str(guild_id)))
+        if not c.fetchone():
+            c.close(); conn.close()
+            return False
+        c.execute("DELETE FROM tournament_expense_shares WHERE expense_id=%s", (int(expense_id),))
+        c.execute("DELETE FROM tournament_expenses WHERE id=%s AND guild_id=%s", (int(expense_id), str(guild_id)))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Delete Expense Error: {e}")
+        return False
+
+def toggle_onsite_share_paid(guild_id, expense_id, user_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """SELECT s.onsite_paid FROM tournament_expense_shares s
+               JOIN tournament_expenses e ON e.id = s.expense_id
+               WHERE s.expense_id=%s AND s.user_id=%s AND e.guild_id=%s""",
+            (int(expense_id), str(user_id), str(guild_id))
+        )
+        r = c.fetchone()
+        if not r:
+            c.close(); conn.close()
+            return None
+        new_val = not bool(r[0])
+        c.execute("UPDATE tournament_expense_shares SET onsite_paid=%s WHERE expense_id=%s AND user_id=%s",
+                  (new_val, int(expense_id), str(user_id)))
+        conn.commit(); c.close(); conn.close()
+        return new_val
+    except Exception as e:
+        print(f"Toggle Onsite Error: {e}")
+        return None
+
+def add_tournament_settlement(guild_id, custom_id, from_id, from_name, to_id, to_name, amount_cents, confirmed_by):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """INSERT INTO tournament_expense_settlements
+               (guild_id, custom_id, from_user_id, from_user_name, to_user_id, to_user_name, amount_cents, confirmed_by, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())""",
+            (str(guild_id), str(custom_id), str(from_id), str(from_name)[:100],
+             str(to_id), str(to_name)[:100], int(amount_cents), str(confirmed_by))
+        )
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Add Settlement Error: {e}")
+        return False
+
+def delete_tournament_settlement(guild_id, settlement_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("DELETE FROM tournament_expense_settlements WHERE id=%s AND guild_id=%s", (int(settlement_id), str(guild_id)))
+        deleted = c.rowcount > 0
+        conn.commit(); c.close(); conn.close()
+        return deleted
+    except Exception as e:
+        print(f"Delete Settlement Error: {e}")
+        return False
+
+def calculate_tournament_net_debts(expenses, settlements):
+    balances = {}
+    names = {}
+    onsite_items = []
+
+    for exp in expenses:
+        if exp["payment_mode"] == "onsite":
+            onsite_items.append(exp)
+            for sh in exp["shares"]:
+                names[sh["user_id"]] = sh["user_name"]
+            continue
+
+        pid = exp["payer_id"]
+        names[pid] = exp["payer_name"]
+        for sh in exp["shares"]:
+            uid = sh["user_id"]
+            names[uid] = sh["user_name"]
+            cents = int(sh["share_cents"])
+            if uid == pid or cents <= 0:
+                continue
+            balances[pid] = balances.get(pid, 0) + cents
+            balances[uid] = balances.get(uid, 0) - cents
+
+    for st in settlements:
+        fid, tid, cents = st["from_id"], st["to_id"], int(st["amount_cents"])
+        names[fid] = st["from_name"]
+        names[tid] = st["to_name"]
+        balances[fid] = balances.get(fid, 0) + cents
+        balances[tid] = balances.get(tid, 0) - cents
+
+    debtors = [[uid, -bal] for uid, bal in balances.items() if bal < -1]
+    creditors = [[uid, bal] for uid, bal in balances.items() if bal > 1]
+    debtors.sort(key=lambda x: x[1], reverse=True)
+    creditors.sort(key=lambda x: x[1], reverse=True)
+
+    transfers = []
+    i, j = 0, 0
+    while i < len(debtors) and j < len(creditors):
+        d_id, d_amt = debtors[i]
+        c_id, c_amt = creditors[j]
+        pay = min(d_amt, c_amt)
+        if pay > 0:
+            transfers.append({
+                "from_id": d_id,
+                "from_name": names.get(d_id, f"User {d_id}"),
+                "to_id": c_id,
+                "to_name": names.get(c_id, f"User {c_id}"),
+                "cents": pay
+            })
+        debtors[i][1] -= pay
+        creditors[j][1] -= pay
+        if debtors[i][1] <= 1: i += 1
+        if creditors[j][1] <= 1: j += 1
+
+    return transfers, names, onsite_items
+
+def remove_user_from_room_expense(guild_id, custom_id, room_expense_title, user_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            "SELECT id FROM tournament_expenses WHERE guild_id=%s AND custom_id=%s AND category='hotel' AND title=%s",
+            (str(guild_id), str(custom_id), str(room_expense_title)[:120])
+        )
+        exp_rows = c.fetchall()
+        for (eid,) in exp_rows:
+            c.execute("DELETE FROM tournament_expense_shares WHERE expense_id=%s AND user_id=%s", (eid, str(user_id)))
+            c.execute("SELECT COUNT(*), COALESCE(SUM(share_cents), 0) FROM tournament_expense_shares WHERE expense_id=%s", (eid,))
+            cnt, new_sum = c.fetchone()
+            if cnt == 0:
+                c.execute("DELETE FROM tournament_expenses WHERE id=%s", (eid,))
+            else:
+                c.execute("UPDATE tournament_expenses SET total_cents=%s WHERE id=%s", (int(new_sum), eid))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Remove Room Expense Share Error: {e}")
+        return False
+
+# =====================================================================
+# BONUSSYSTEM (FREI KONFIGURIERBAR PRO SERVER – OHNE VORLAGEN)
+# =====================================================================
+
+def get_bonus_settings(guild_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """SELECT enabled, auto_draw, min_members_for_draw, streak_cap, streak_role_id,
+                      streak_role_min, announce_channel_id, shop_log_channel_id, announce_enabled
+               FROM bonus_settings WHERE guild_id=%s""",
+            (str(guild_id),)
+        )
+        r = c.fetchone(); c.close(); conn.close()
+        if r:
+            return {
+                "enabled": bool(r[0]),
+                "auto_draw": bool(r[1]),
+                "min_members_for_draw": int(r[2]),
+                "streak_cap": int(r[3]),
+                "streak_role_id": str(r[4]) if r[4] else None,
+                "streak_role_min": int(r[5]),
+                "announce_channel_id": str(r[6]) if r[6] else None,
+                "shop_log_channel_id": str(r[7]) if r[7] else None,
+                "announce_enabled": bool(r[8])
+            }
+    except Exception as e:
+        print(f"Get Bonus Settings Error: {e}")
+    return {
+        "enabled": True,
+        "auto_draw": False,
+        "min_members_for_draw": 3,
+        "streak_cap": 5,
+        "streak_role_id": None,
+        "streak_role_min": 3,
+        "announce_channel_id": None,
+        "shop_log_channel_id": None,
+        "announce_enabled": True
+    }
+
+def update_bonus_settings(guild_id, enabled=None, auto_draw=None, min_members_for_draw=None, streak_cap=None,
+                          streak_role_id="KEEP", streak_role_min=None, announce_channel_id="KEEP",
+                          shop_log_channel_id="KEEP", announce_enabled=None):
+    curr = get_bonus_settings(guild_id)
+    en = bool(enabled) if enabled is not None else curr["enabled"]
+    ad = bool(auto_draw) if auto_draw is not None else curr["auto_draw"]
+    mm = max(1, int(min_members_for_draw)) if min_members_for_draw is not None else curr["min_members_for_draw"]
+    cap = max(1, int(streak_cap)) if streak_cap is not None else curr["streak_cap"]
+    r_min = max(1, int(streak_role_min)) if streak_role_min is not None else curr["streak_role_min"]
+    r_id = curr["streak_role_id"] if streak_role_id == "KEEP" else (str(streak_role_id) if streak_role_id else None)
+    ann_ch = curr["announce_channel_id"] if announce_channel_id == "KEEP" else (str(announce_channel_id) if announce_channel_id else None)
+    shop_ch = curr["shop_log_channel_id"] if shop_log_channel_id == "KEEP" else (str(shop_log_channel_id) if shop_log_channel_id else None)
+    ann_en = bool(announce_enabled) if announce_enabled is not None else curr["announce_enabled"]
+
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """REPLACE INTO bonus_settings
+               (guild_id, enabled, auto_draw, min_members_for_draw, streak_cap, streak_role_id,
+                streak_role_min, announce_channel_id, shop_log_channel_id, announce_enabled)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (str(guild_id), en, ad, mm, cap, r_id, r_min, ann_ch, shop_ch, ann_en)
+        )
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Update Bonus Settings Error: {e}")
+        return False
+
+def get_bonus_task_catalog(guild_id):
+    """Liefert den vom Server selbst konfigurierten Aufgaben-Katalog (leer, solange nichts angelegt wurde)."""
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT id, task_name, min_members FROM bonus_task_catalog WHERE guild_id=%s ORDER BY min_members ASC, id ASC", (str(guild_id),))
+        rows = c.fetchall(); c.close(); conn.close()
+        return [{"id": r[0], "task_name": r[1], "min_members": int(r[2])} for r in rows]
+    except Exception as e:
+        print(f"Get Task Catalog Error: {e}")
+        return []
+
+def save_bonus_catalog_task(guild_id, task_name, min_members=1, task_id=None):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        if task_id:
+            c.execute("UPDATE bonus_task_catalog SET task_name=%s, min_members=%s WHERE id=%s AND guild_id=%s",
+                      (str(task_name)[:120], max(1, int(min_members)), int(task_id), str(guild_id)))
+        else:
+            c.execute("INSERT INTO bonus_task_catalog (guild_id, task_name, min_members) VALUES (%s, %s, %s)",
+                      (str(guild_id), str(task_name)[:120], max(1, int(min_members))))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Save Task Catalog Error: {e}")
+        return False
+
+def delete_bonus_catalog_task(guild_id, task_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("DELETE FROM bonus_task_catalog WHERE id=%s AND guild_id=%s", (int(task_id), str(guild_id)))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except:
+        return False
+
+def get_bonus_user(guild_id, user_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT points, current_streak, best_streak, total_earned FROM bonus_users WHERE guild_id=%s AND user_id=%s",
+                  (str(guild_id), str(user_id)))
+        r = c.fetchone(); c.close(); conn.close()
+        if r:
+            return {"points": int(r[0]), "streak": int(r[1]), "best_streak": int(r[2]), "total_earned": int(r[3])}
+    except:
+        pass
+    return {"points": 0, "streak": 0, "best_streak": 0, "total_earned": 0}
+
+def get_bonus_leaderboard(guild_id, limit=15):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            "SELECT user_id, points, current_streak, best_streak, total_earned "
+            "FROM bonus_users WHERE guild_id=%s AND (points > 0 OR current_streak > 0 OR total_earned > 0) "
+            "ORDER BY points DESC, current_streak DESC LIMIT %s",
+            (str(guild_id), int(limit))
+        )
+        rows = c.fetchall(); c.close(); conn.close()
+        return rows
+    except:
+        return []
+
+def adjust_bonus_points_manual(guild_id, user_id, delta_points, new_streak=None):
+    curr = get_bonus_user(guild_id, user_id)
+    pts = max(0, curr["points"] + int(delta_points))
+    earned = curr["total_earned"] + (int(delta_points) if int(delta_points) > 0 else 0)
+    streak = int(new_streak) if new_streak is not None else curr["streak"]
+    best = max(curr["best_streak"], streak)
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            """REPLACE INTO bonus_users (guild_id, user_id, points, current_streak, best_streak, total_earned)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (str(guild_id), str(user_id), pts, streak, best, earned)
+        )
+        conn.commit(); c.close(); conn.close()
+        return {"points": pts, "streak": streak, "best_streak": best}
+    except Exception as e:
+        print(f"Adjust Bonus Manual Error: {e}")
+        return None
+
+def get_training_tasks(guild_id, training_custom_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            "SELECT id, task_name, user_id, user_name, status, points_awarded "
+            "FROM bonus_training_tasks WHERE guild_id=%s AND training_custom_id=%s ORDER BY id ASC",
+            (str(guild_id), str(training_custom_id))
+        )
+        rows = c.fetchall(); c.close(); conn.close()
+        return [
+            {"id": r[0], "task_name": r[1], "user_id": str(r[2]), "user_name": r[3], "status": r[4], "points_awarded": int(r[5])}
+            for r in rows
+        ]
+    except:
+        return []
+
+def replace_pending_training_tasks(guild_id, training_custom_id, assignments, mark_drawn=True):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("DELETE FROM bonus_training_tasks WHERE guild_id=%s AND training_custom_id=%s AND status='pending'",
+                  (str(guild_id), str(training_custom_id)))
+        for t_name, uid, uname in assignments:
+            c.execute(
+                """INSERT INTO bonus_training_tasks
+                   (guild_id, training_custom_id, task_name, user_id, user_name, status, points_awarded)
+                   VALUES (%s, %s, %s, %s, %s, 'pending', 0)""",
+                (str(guild_id), str(training_custom_id), str(t_name)[:120], str(uid), str(uname)[:100])
+            )
+        if mark_drawn:
+            c.execute("UPDATE training_events SET tasks_drawn=1 WHERE guild_id=%s AND custom_id=%s",
+                      (str(guild_id), str(training_custom_id)))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Replace Training Tasks Error: {e}")
+        return False
+
+def assign_single_training_task(guild_id, training_custom_id, task_name, user_id, user_name):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            "SELECT id, status FROM bonus_training_tasks WHERE guild_id=%s AND training_custom_id=%s AND task_name=%s",
+            (str(guild_id), str(training_custom_id), str(task_name))
+        )
+        row = c.fetchone()
+        if row:
+            if row[1] == "done":
+                c.close(); conn.close()
+                return False, "Already evaluated as completed."
+            c.execute("UPDATE bonus_training_tasks SET user_id=%s, user_name=%s, status='pending', points_awarded=0 WHERE id=%s",
+                      (str(user_id), str(user_name)[:100], row[0]))
+        else:
+            c.execute(
+                """INSERT INTO bonus_training_tasks
+                   (guild_id, training_custom_id, task_name, user_id, user_name, status, points_awarded)
+                   VALUES (%s, %s, %s, %s, %s, 'pending', 0)""",
+                (str(guild_id), str(training_custom_id), str(task_name)[:120], str(user_id), str(user_name)[:100])
+            )
+        c.execute("UPDATE training_events SET tasks_drawn=1 WHERE guild_id=%s AND custom_id=%s",
+                  (str(guild_id), str(training_custom_id)))
+        conn.commit(); c.close(); conn.close()
+        return True, "OK"
+    except Exception as e:
+        return False, str(e)
+
+def evaluate_training_task(guild_id, task_id, completed: bool):
+    try:
+        settings = get_bonus_settings(guild_id)
+        cap = max(1, settings["streak_cap"])
+
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            "SELECT task_name, user_id, user_name, status, points_awarded, training_custom_id "
+            "FROM bonus_training_tasks WHERE id=%s AND guild_id=%s",
+            (int(task_id), str(guild_id))
+        )
+        row = c.fetchone()
+        if not row:
+            c.close(); conn.close()
+            return None
+
+        task_name, uid, uname, prev_status, prev_pts, t_cid = row
+        uid = str(uid)
+
+        if (completed and prev_status == "done") or (not completed and prev_status == "failed"):
+            c.close(); conn.close()
+            u_curr = get_bonus_user(guild_id, uid)
+            return {
+                "changed": False, "user_id": uid, "user_name": uname, "task_name": task_name,
+                "points_delta": 0, "new_points": u_curr["points"], "old_streak": u_curr["streak"],
+                "new_streak": u_curr["streak"], "training_cid": t_cid
+            }
+
+        u_curr = get_bonus_user(guild_id, uid)
+        pts = u_curr["points"]
+        old_streak = u_curr["streak"]
+        best = u_curr["best_streak"]
+        earned = u_curr["total_earned"]
+
+        if prev_status == "done" and prev_pts > 0:
+            pts = max(0, pts - int(prev_pts))
+            earned = max(0, earned - int(prev_pts))
+
+        if completed:
+            c.execute(
+                "SELECT COUNT(*) FROM bonus_training_tasks "
+                "WHERE guild_id=%s AND training_custom_id=%s AND user_id=%s AND status='done' AND id!=%s",
+                (str(guild_id), str(t_cid), uid, int(task_id))
+            )
+            already_done_this_training = c.fetchone()[0] > 0
+            new_streak = old_streak if (already_done_this_training and old_streak > 0) else (old_streak + 1)
+            award = min(new_streak, cap)
+            pts += award
+            earned += award
+            best = max(best, new_streak)
+            new_status = "done"
+        else:
+            new_streak = 0
+            award = 0
+            new_status = "failed"
+
+        c.execute("UPDATE bonus_training_tasks SET status=%s, points_awarded=%s WHERE id=%s", (new_status, award, int(task_id)))
+        c.execute(
+            """REPLACE INTO bonus_users (guild_id, user_id, points, current_streak, best_streak, total_earned)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (str(guild_id), uid, pts, new_streak, best, earned)
+        )
+        conn.commit(); c.close(); conn.close()
+        return {
+            "changed": True,
+            "user_id": uid,
+            "user_name": uname,
+            "task_name": task_name,
+            "points_delta": award,
+            "new_points": pts,
+            "old_streak": old_streak,
+            "new_streak": new_streak,
+            "training_cid": t_cid
+        }
+    except Exception as e:
+        print(f"Evaluate Task Error: {e}")
+        return None
+
+def get_trainings_pending_task_draw():
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT training_id, custom_id, guild_id, channel_id, message_id FROM training_events WHERE COALESCE(tasks_drawn, 0) = 0")
+        rows = c.fetchall(); c.close(); conn.close()
+        return rows
+    except:
+        return []
+
+def mark_training_tasks_drawn(guild_id, custom_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("UPDATE training_events SET tasks_drawn=1 WHERE guild_id=%s AND custom_id=%s", (str(guild_id), str(custom_id)))
+        conn.commit(); c.close(); conn.close()
+    except:
+        pass
+
+def get_bonus_rewards(guild_id):
+    """Liefert ausschließlich die vom Server selbst angelegten Shop-Belohnungen (keine Zwangs-Vorlagen)."""
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT id, name, cost, description, requires_note FROM bonus_rewards WHERE guild_id=%s ORDER BY cost ASC", (str(guild_id),))
+        rows = c.fetchall(); c.close(); conn.close()
+        return [{"id": r[0], "name": r[1], "cost": int(r[2]), "description": r[3] or "", "requires_note": bool(r[4])} for r in rows]
+    except Exception as e:
+        print(f"Get Bonus Rewards Error: {e}")
+        return []
+
+def save_bonus_reward(guild_id, name, cost, description, requires_note=True, reward_id=None):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        if reward_id:
+            c.execute(
+                "UPDATE bonus_rewards SET name=%s, cost=%s, description=%s, requires_note=%s WHERE id=%s AND guild_id=%s",
+                (str(name)[:100], int(cost), str(description)[:255], bool(requires_note), int(reward_id), str(guild_id))
+            )
+        else:
+            c.execute(
+                "INSERT INTO bonus_rewards (guild_id, name, cost, description, requires_note) VALUES (%s, %s, %s, %s, %s)",
+                (str(guild_id), str(name)[:100], int(cost), str(description)[:255], bool(requires_note))
+            )
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Save Bonus Reward Error: {e}")
+        return False
+
+def delete_bonus_reward(guild_id, reward_id):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("DELETE FROM bonus_rewards WHERE id=%s AND guild_id=%s", (int(reward_id), str(guild_id)))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except:
+        return False
+
+def redeem_bonus_reward(guild_id, user_id, user_name, reward_id, note=""):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT name, cost FROM bonus_rewards WHERE id=%s AND guild_id=%s", (int(reward_id), str(guild_id)))
+        rew = c.fetchone()
+        if not rew:
+            c.close(); conn.close()
+            return False, "Reward not found."
+        r_name, cost = rew[0], int(rew[1])
+
+        c.execute("SELECT points FROM bonus_users WHERE guild_id=%s AND user_id=%s", (str(guild_id), str(user_id)))
+        u_row = c.fetchone()
+        curr_pts = int(u_row[0]) if u_row else 0
+        if curr_pts < cost:
+            c.close(); conn.close()
+            return False, f"Insufficient points ({curr_pts}/{cost})."
+
+        new_pts = curr_pts - cost
+        c.execute("UPDATE bonus_users SET points=%s WHERE guild_id=%s AND user_id=%s", (new_pts, str(guild_id), str(user_id)))
+        c.execute(
+            """INSERT INTO bonus_redemptions (guild_id, user_id, user_name, reward_name, cost, note, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, NOW())""",
+            (str(guild_id), str(user_id), str(user_name)[:100], r_name, cost, str(note)[:255])
+        )
+        conn.commit(); c.close(); conn.close()
+        return True, {"reward_name": r_name, "cost": cost, "remaining_points": new_pts}
+    except Exception as e:
+        print(f"Redeem Bonus Error: {e}")
+        return False, str(e)
+
+# =====================================================================
+# GITHUB BUG-TRACKER (NUR REPO + CLOSING DM)
+# =====================================================================
+
+def save_tracked_bug(issue_number, guild_id, user_id, title, area, user_lang="en"):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute(
+            "REPLACE INTO bug_reports (issue_number, guild_id, user_id, user_lang, title, area, status, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, 'open', NOW())",
+            (int(issue_number), str(guild_id), str(user_id), str(user_lang)[:10], str(title)[:200], str(area)[:100])
+        )
+        conn.commit(); c.close(); conn.close()
+        return True
+    except Exception as e:
+        print(f"Save Tracked Bug Error: {e}")
+        return False
+
+def get_open_tracked_bugs():
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT issue_number, guild_id, user_id, user_lang, title, area FROM bug_reports WHERE status='open'")
+        rows = c.fetchall(); c.close(); conn.close()
+        return rows
+    except:
+        return []
+
+def mark_tracked_bug_closed(issue_number):
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("UPDATE bug_reports SET status='closed' WHERE issue_number=%s", (int(issue_number),))
+        conn.commit(); c.close(); conn.close()
+        return True
+    except:
+        return False
+
+# =====================================================================
+# GÄSTE-ABLAUFSYSTEM & BLACKLIST
 # =====================================================================
 
 def add_active_guest(guild_id, user_id, expires_at):
@@ -1322,10 +2118,6 @@ def get_guest_expiry(guild_id, user_id):
         r = c.fetchone(); c.close(); conn.close()
         return r[0] if r else None
     except: return None
-
-# =====================================================================
-# BLACKLIST SYSTEM (LOKAL PRO SERVER + GLOBAL FÜR DEVELOPER)
-# =====================================================================
 
 def blacklist_guild_user(guild_id, user_id, unban_time=None, reason="No reason provided"):
     try:
@@ -1380,12 +2172,20 @@ def get_global_blacklist_status(user_id):
     except: pass
     return {"is_blacklisted": False}
 
+def get_all_global_blacklisted():
+    try:
+        conn = get_main_db_connection(); c = conn.cursor()
+        c.execute("SELECT user_id, unban_time, reason FROM global_blacklist ORDER BY user_id ASC")
+        r = c.fetchall(); c.close(); conn.close()
+        return r
+    except:
+        return []
+
 # =====================================================================
 # DSGVO / GDPR SELF-SERVICE (SERVERÜBERGREIFEND ART. 15 & ART. 17)
 # =====================================================================
 
 def check_and_record_dsgvo_export(user_id, cooldown_hours=72) -> tuple[bool, datetime | None]:
-    """Prüft das Rate-Limit für Self-Service-Exporte (Standard: 1x pro 72h)."""
     uid = str(user_id)
     try:
         conn = get_main_db_connection(); c = conn.cursor()
@@ -1398,25 +2198,6 @@ def check_and_record_dsgvo_export(user_id, cooldown_hours=72) -> tuple[bool, dat
                 c.close(); conn.close()
                 return False, next_allowed
         c.execute("REPLACE INTO dsgvo_export_log (user_id, last_export) VALUES (%s, %s)", (uid, now))
-        conn.commit(); c.close(); conn.close()
-        return True, None
-    except:
-        return True, None
-
-def check_and_record_guild_cooldown(guild_id, action_name: str, cooldown_hours=72) -> tuple[bool, datetime | None]:
-    """Prüft das 72h-Rate-Limit für rechenintensive Admin-Aktionen pro Server."""
-    gid = str(guild_id)
-    try:
-        conn = get_main_db_connection(); c = conn.cursor()
-        c.execute("SELECT last_run FROM guild_maintenance_log WHERE guild_id=%s AND action_name=%s", (gid, action_name))
-        r = c.fetchone()
-        now = datetime.now()
-        if r and r[0]:
-            next_allowed = r[0] + timedelta(hours=cooldown_hours)
-            if now < next_allowed:
-                c.close(); conn.close()
-                return False, next_allowed
-        c.execute("REPLACE INTO guild_maintenance_log (guild_id, action_name, last_run) VALUES (%s, %s, %s)", (gid, action_name, now))
         conn.commit(); c.close(); conn.close()
         return True, None
     except:
@@ -1452,6 +2233,14 @@ def get_dsgvo_data(user_id) -> dict:
         data['tournament_notes'] = fetch_table(c, 'tournament_notes')
         data['trainings'] = fetch_table(c, 'trainings')
         data['training_notes'] = fetch_table(c, 'training_notes')
+        data['tournament_expenses_paid'] = fetch_table(c, 'tournament_expenses', 'payer_id')
+        data['tournament_expense_shares'] = fetch_table(c, 'tournament_expense_shares', 'user_id')
+        data['tournament_settlements_sent'] = fetch_table(c, 'tournament_expense_settlements', 'from_user_id')
+        data['tournament_settlements_received'] = fetch_table(c, 'tournament_expense_settlements', 'to_user_id')
+        data['bonus_users'] = fetch_table(c, 'bonus_users')
+        data['bonus_training_tasks'] = fetch_table(c, 'bonus_training_tasks')
+        data['bonus_redemptions'] = fetch_table(c, 'bonus_redemptions')
+        data['bug_reports'] = fetch_table(c, 'bug_reports')
         data['general_votes_public'] = fetch_table(c, 'general_votes', 'voter_id')
         c.close(); conn.close()
     except Exception as e:
@@ -1460,8 +2249,6 @@ def get_dsgvo_data(user_id) -> dict:
     return data
 
 def delete_all_user_data(user_id) -> bool:
-    """Löscht auf Wunsch des Nutzers (Art. 17 DSGVO) alle personenbezogenen Daten serverübergreifend.
-    Aktive Sperren (Blacklist) bleiben aus berechtigtem Interesse zum Missbrauchsschutz unberührt."""
     uid = str(user_id)
     tables = [
         ('member_guild_profiles', 'user_id'),
@@ -1476,6 +2263,10 @@ def delete_all_user_data(user_id) -> bool:
         ('tournament_notes', 'user_id'),
         ('trainings', 'user_id'),
         ('training_notes', 'user_id'),
+        ('bonus_users', 'user_id'),
+        ('bonus_training_tasks', 'user_id'),
+        ('bonus_redemptions', 'user_id'),
+        ('bug_reports', 'user_id'),
         ('general_votes', 'voter_id'),
         ('dsgvo_export_log', 'user_id')
     ]
@@ -1486,8 +2277,12 @@ def delete_all_user_data(user_id) -> bool:
                 c.execute(f"DELETE FROM {tbl} WHERE {col}=%s", (uid,))
             except:
                 pass
-        # Partner-Referenzen bei anderen Spielern bereinigen
+        # Offene Finanzposten anderer Spieler nicht zerstören, sondern User-Namen anonymisieren
         try:
+            c.execute("UPDATE tournament_expenses SET payer_name='Deleted User' WHERE payer_id=%s", (uid,))
+            c.execute("UPDATE tournament_expense_shares SET user_name='Deleted User' WHERE user_id=%s", (uid,))
+            c.execute("UPDATE tournament_expense_settlements SET from_user_name='Deleted User' WHERE from_user_id=%s", (uid,))
+            c.execute("UPDATE tournament_expense_settlements SET to_user_name='Deleted User' WHERE to_user_id=%s", (uid,))
             c.execute("UPDATE user_travel_profiles SET partner_id=NULL WHERE partner_id=%s", (uid,))
         except:
             pass
