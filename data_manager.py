@@ -474,7 +474,7 @@ def init_db():
         conn.commit()
         c.close()
         conn.close()
-        print("Main DB initialized (Multi-Tenant v2.4 ready).")
+        print("Main DB initialized.")
 
         # Vote DB
         try:
