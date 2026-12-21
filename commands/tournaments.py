@@ -9,6 +9,63 @@ import asyncio
 import data_manager
 import i18n
 
+EXP_BTN_LABELS = {
+    "en": "Expenses & Split",
+    "de": "Kosten & Split",
+    "cs": "Náklady & Split",
+    "it": "Spese & Split",
+    "ja": "費用＆精算",
+}
+
+HUB_UI_LABELS = {
+    "en": {
+        "all_years": "All Years",
+        "year_fmt": "Year {y}",
+        "filter_line": "📅 **Filter:** `{y}` | 📄 **Page:** `{p}/{mp}` *(Matches: {cnt})*",
+        "pinned_line": "\n📌 *{cnt} tournament(s) from this channel are pinned at the top.*",
+        "this_ch": " (This channel)",
+        "btn_year": "Year: {y}",
+        "btn_year_all": "Year: All"
+    },
+    "de": {
+        "all_years": "Alle Jahre",
+        "year_fmt": "Jahr {y}",
+        "filter_line": "📅 **Filter:** `{y}` | 📄 **Seite:** `{p}/{mp}` *(Treffer: {cnt})*",
+        "pinned_line": "\n📌 *{cnt} Turnier(e) aus diesem Kanal stehen automatisch ganz oben.*",
+        "this_ch": " (Dieser Kanal)",
+        "btn_year": "Jahr: {y}",
+        "btn_year_all": "Jahr: Alle"
+    },
+    "cs": {
+        "all_years": "Všechny roky",
+        "year_fmt": "Rok {y}",
+        "filter_line": "📅 **Filtr:** `{y}` | 📄 **Strana:** `{p}/{mp}` *(Nalezeno: {cnt})*",
+        "pinned_line": "\n📌 *{cnt} turnaj(ů) z tohoto kanálu je připnuto nahoře.*",
+        "this_ch": " (Tento kanál)",
+        "btn_year": "Rok: {y}",
+        "btn_year_all": "Rok: Vše"
+    },
+    "it": {
+        "all_years": "Tutti gli anni",
+        "year_fmt": "Anno {y}",
+        "filter_line": "📅 **Filtro:** `{y}` | 📄 **Pagina:** `{p}/{mp}` *(Risultati: {cnt})*",
+        "pinned_line": "\n📌 *{cnt} torneo/i di questo canale fissati in alto.*",
+        "this_ch": " (Questo canale)",
+        "btn_year": "Anno: {y}",
+        "btn_year_all": "Anno: Tutti"
+    },
+    "ja": {
+        "all_years": "全期間",
+        "year_fmt": "{y}年",
+        "filter_line": "📅 **フィルター:** `{y}` | 📄 **ページ:** `{p}/{mp}` *(該当: {cnt}件)*",
+        "pinned_line": "\n📌 *このチャンネルの大会 {cnt} 件が最上部に固定されています。*",
+        "this_ch": " (このチャンネル)",
+        "btn_year": "年: {y}",
+        "btn_year_all": "年: すべて"
+    }
+}
+
+
 async def check_tournament_hub_auth(interaction: discord.Interaction) -> bool:
     if interaction.user.id in data_manager.DEVELOPER_IDS:
         return True
@@ -21,12 +78,6 @@ async def check_tournament_hub_auth(interaction: discord.Interaction) -> bool:
     user_roles = [str(r.id) for r in interaction.user.roles]
     return bool((set(allowed_create) | set(allowed_manage)) & set(user_roles))
 
-def is_admin_or_dev(interaction: discord.Interaction) -> bool:
-    if interaction.user.id in data_manager.DEVELOPER_IDS:
-        return True
-    if interaction.guild_id and isinstance(interaction.user, discord.Member):
-        return interaction.user.guild_permissions.administrator
-    return False
 
 def get_recent_tournaments(guild_id):
     try:
@@ -38,8 +89,8 @@ def get_recent_tournaments(guild_id):
     except:
         return []
 
+
 async def resolve_tournament_category_and_overwrites(guild: discord.Guild):
-    """Ermittelt die konfigurierte Turnier-Kategorie und Teamrollen-Berechtigungen für neue Turnier-Kanäle."""
     settings = data_manager.get_server_settings(guild.id)
     cat = None
     cat_id = settings.get("tournament_category_id")
@@ -61,11 +112,13 @@ async def resolve_tournament_category_and_overwrites(guild: discord.Guild):
                 ow[guild.me] = discord.PermissionOverwrite(read_messages=True, send_messages=True, manage_messages=True)
     return cat, ow
 
+
 def extract_ort(emb):
     for f in emb.fields:
-        if "📍" in f.name or any(k in f.name.lower() for k in ["ort", "location", "místo", "luogo"]):
+        if "📍" in f.name or any(k in f.name.lower() for k in ["ort", "location", "místo", "luogo", "開催地"]):
             return re.sub(r'\[(.*?)\].*', r'\1', f.value)
     return ""
+
 
 def extract_dl(emb, default_dl=48):
     try:
@@ -76,7 +129,7 @@ def extract_dl(emb, default_dl=48):
             return default_dl
         dl = datetime.strptime(f"{match.group(1)} {match.group(2)}", "%d.%m.%Y %H:%M")
         for f in emb.fields:
-            if "📅" in f.name or any(k in f.name.lower() for k in ["termin", "date", "termín", "data"]):
+            if "📅" in f.name or any(k in f.name.lower() for k in ["termin", "date", "termín", "data", "日時"]):
                 val = f.value.split(',')[0]
                 st_match = re.search(r'(\d{1,2})\.(\d{1,2})\.?(\d{4})?', val)
                 t_match = re.search(r'(\d{1,2}:\d{2})', f.value)
@@ -88,15 +141,17 @@ def extract_dl(emb, default_dl=48):
         pass
     return default_dl
 
+
 def extract_times(emb):
     d, t, e = "", "", ""
     for f in emb.fields:
-        if "📅" in f.name or any(k in f.name.lower() for k in ["termin", "date", "termín", "data"]):
+        if "📅" in f.name or any(k in f.name.lower() for k in ["termin", "date", "termín", "data", "日時"]):
             val = f.value.replace(" Uhr", "")
             m_new = re.search(r'(.*?),\s*(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})', val)
             if m_new:
                 d, t, e = m_new.group(1), m_new.group(2), m_new.group(3)
     return d, t, e
+
 
 def get_start_info(date_str, time_str):
     match = re.search(r'(\d{1,2})\.(\d{1,2})\.?(\d{2,4})?', date_str)
@@ -110,6 +165,7 @@ def get_start_info(date_str, time_str):
         return st, y
     except:
         return None, None
+
 
 def parse_dates_for_ics(date_val, time_val):
     year_match = re.search(r'(\d{4})', date_val)
@@ -136,6 +192,7 @@ def parse_dates_for_ics(date_val, time_val):
             found_dates.append(datetime.strptime(f"{m.group(1)}.{m.group(2)}.{year} {time_val}", "%d.%m.%Y %H:%M"))
     return found_dates
 
+
 async def apply_tournament_absences(guild: discord.Guild, cid: str, title: str, start_dt: datetime, msg: discord.Message):
     absences = data_manager.get_absences_for_date(start_dt)
     if not absences:
@@ -152,6 +209,7 @@ async def apply_tournament_absences(guild: discord.Guild, cid: str, title: str, 
         applied = True
     if applied:
         await TournamentView(i18n.get_guild_lang(guild.id)).update_embed(msg)
+
 
 # --- ERSTELLUNG & BEARBEITUNG ---
 
@@ -217,6 +275,7 @@ class TournamentDateModal(ui.Modal):
             await apply_tournament_absences(i.guild, cid, title_with_marker, st, msg)
             await i.followup.send(f"✅ Tournament **{cid}** created in {ch.mention}!", ephemeral=True)
 
+
 class AddPlaydayHelperView(ui.View):
     def __init__(self, meta):
         super().__init__(timeout=120)
@@ -225,6 +284,7 @@ class AddPlaydayHelperView(ui.View):
     @ui.button(label="Enter Schedule Details", style=discord.ButtonStyle.success, emoji="📅")
     async def go(self, i: discord.Interaction, b: ui.Button):
         await i.response.send_modal(TournamentDateModal(self.meta, "add_playday"))
+
 
 class AddPlaydaySelect(ui.Select):
     def __init__(self, options):
@@ -244,6 +304,7 @@ class AddPlaydaySelect(ui.Select):
             await i.followup.send(f"New playday for **{base_t}** (`{cid}`):", view=AddPlaydayHelperView(meta), ephemeral=True)
         except:
             await i.followup.send("❌ Failed to load base series tournament.", ephemeral=True)
+
 
 class TournamentBaseModal(ui.Modal, title="New Tournament"):
     ch = ui.TextInput(label="Channel Name", placeholder="e.g. ebl-prague", required=True)
@@ -265,6 +326,7 @@ class TournamentBaseModal(ui.Modal, title="New Tournament"):
         meta = {"channel_name": self.ch.value, "title": self.tt.value, "description": self.ds.value, "ort": self.ot.value, "deadline_stunden": dl_h}
         await i.response.send_message("Select tournament type:", view=TournamentTypeView(meta), ephemeral=True)
 
+
 class TournamentTypeView(ui.View):
     def __init__(self, m):
         super().__init__(timeout=120)
@@ -282,6 +344,7 @@ class TournamentTypeView(ui.View):
     async def b3(self, i: discord.Interaction, b: ui.Button):
         await i.response.send_modal(TournamentDateModal(self.m, "series"))
 
+
 class NewTournamentButton(ui.Button):
     def __init__(self, default_dl: int = 48):
         super().__init__(label="New Tournament", style=discord.ButtonStyle.success, emoji="🏆", row=0)
@@ -289,6 +352,44 @@ class NewTournamentButton(ui.Button):
 
     async def callback(self, i: discord.Interaction):
         await i.response.send_modal(TournamentBaseModal(self.default_dl))
+
+
+class YearFilterButton(ui.Button):
+    def __init__(self, label: str):
+        super().__init__(label=label, style=discord.ButtonStyle.primary, emoji="📅", row=0)
+
+    async def callback(self, i: discord.Interaction):
+        view: TournamentMainMenu = self.view
+        cycle = ["ALL"] + view.available_years
+        try:
+            idx = cycle.index(view.selected_year)
+            view.selected_year = cycle[(idx + 1) % len(cycle)]
+        except ValueError:
+            view.selected_year = "ALL"
+        view.page = 0
+        view._build_ui()
+        await i.response.edit_message(embed=view.build_embed(), view=view)
+
+
+class PageNavButton(ui.Button):
+    def __init__(self, label: str, delta: int, disabled: bool = False):
+        super().__init__(label=label, style=discord.ButtonStyle.secondary, disabled=disabled, row=0)
+        self.delta = delta
+
+    async def callback(self, i: discord.Interaction):
+        view: TournamentMainMenu = self.view
+        view.page += self.delta
+        view._build_ui()
+        await i.response.edit_message(embed=view.build_embed(), view=view)
+
+
+class PageIndicatorButton(ui.Button):
+    def __init__(self, label: str):
+        super().__init__(label=label, style=discord.ButtonStyle.secondary, disabled=True, row=0)
+
+    async def callback(self, i: discord.Interaction):
+        pass
+
 
 class EditBaseModal(ui.Modal, title="Edit Tournament Details"):
     def __init__(self, meta, msg):
@@ -313,11 +414,12 @@ class EditBaseModal(ui.Modal, title="Edit Tournament Details"):
         conn.commit(); c.close(); conn.close()
 
         for idx, f in enumerate(emb.fields):
-            if "📍" in f.name or any(k in f.name.lower() for k in ["ort", "location", "místo", "luogo"]):
+            if "📍" in f.name or any(k in f.name.lower() for k in ["ort", "location", "místo", "luogo", "開催地"]):
                 emb.set_field_at(idx, name=i18n.t(g_lang, "tourn_fld_loc"), value=f"[{self.o.value}](https://maps.google.com/?q={urllib.parse.quote(self.o.value)})", inline=True)
 
         await self.msg.edit(embed=emb)
         await i.followup.send("✅ Updated!", ephemeral=True)
+
 
 class EditDateModal(ui.Modal, title="Edit Dates & Deadline"):
     def __init__(self, meta, msg):
@@ -348,11 +450,12 @@ class EditDateModal(ui.Modal, title="Edit Dates & Deadline"):
         emb.set_footer(text=i18n.t(g_lang, "tourn_footer", cid=self.meta['cid'], dl=new_dl.strftime('%d.%m.%Y %H:%M')))
 
         for idx, f in enumerate(emb.fields):
-            if "📅" in f.name or any(k in f.name.lower() for k in ["termin", "date", "termín", "data"]):
+            if "📅" in f.name or any(k in f.name.lower() for k in ["termin", "date", "termín", "data", "日時"]):
                 emb.set_field_at(idx, name=i18n.t(g_lang, "tourn_fld_dates"), value=f"{self.d.value}, {self.s.value} - {self.e.value}", inline=True)
 
         await self.msg.edit(embed=emb)
         await i.followup.send("✅ Schedule & deadline updated!", ephemeral=True)
+
 
 class EditButtonView(ui.View):
     def __init__(self, m, o):
@@ -366,6 +469,7 @@ class EditButtonView(ui.View):
     @ui.button(label="Dates & Deadline", emoji="⏰")
     async def b2(self, i: discord.Interaction, b: ui.Button):
         await i.response.send_modal(EditDateModal(self.m, self.o))
+
 
 class EditTournamentSelect(ui.Select):
     def __init__(self, options):
@@ -384,6 +488,7 @@ class EditTournamentSelect(ui.Select):
             await i.followup.send(f"Editing: **{meta['title']}**", view=EditButtonView(meta, msg), ephemeral=True)
         except:
             await i.followup.send("❌ Could not load tournament message.", ephemeral=True)
+
 
 class CancelConfirmView(ui.View):
     def __init__(self, cid):
@@ -411,6 +516,7 @@ class CancelConfirmView(ui.View):
         except:
             await i.followup.send("❌ Failed to cancel tournament.", ephemeral=True)
 
+
 class CancelTournamentSelect(ui.Select):
     def __init__(self, options):
         super().__init__(placeholder="❌ Cancel tournament...", options=options)
@@ -418,47 +524,139 @@ class CancelTournamentSelect(ui.Select):
     async def callback(self, i: discord.Interaction):
         await i.response.send_message(f"Really cancel tournament **{self.values[0]}**?", view=CancelConfirmView(self.values[0]), ephemeral=True)
 
+
 class TournamentMainMenu(ui.View):
-    def __init__(self, events, can_create, can_manage, default_dl=48):
-        super().__init__(timeout=180)
+    def __init__(self, events, can_create, can_manage, default_dl=48, current_channel_id=None, lang="en", selected_year="ALL", page=0):
+        super().__init__(timeout=300)
+        self.raw_events = events or []
+        self.can_create = can_create
+        self.can_manage = can_manage
+        self.default_dl = default_dl
+        self.current_channel_id = str(current_channel_id) if current_channel_id else None
+        self.lang = lang if lang in HUB_UI_LABELS else "en"
+        self.selected_year = selected_year
+        self.page = page
 
         def extract_id(item):
             return [int(p) if p.isdigit() else 0 for p in str(item[0]).split('-')]
 
-        sorted_events = sorted(events, key=extract_id, reverse=True) if events else []
+        self.all_sorted = sorted(self.raw_events, key=extract_id, reverse=True)
 
-        if can_create:
-            self.add_item(NewTournamentButton(default_dl))
-            if sorted_events:
-                has_children = {str(cid).rsplit('-', 1)[0] for cid, _, _, _ in sorted_events if str(cid).count('-') >= 2}
-                add_opts = []
-                for cid, title, ch_id, _ in sorted_events:
-                    cid_str = str(cid)
-                    if cid_str.count('-') == 1 and ((title or "").endswith('\u200b') or cid_str in has_children):
-                        clean_title = (title or "").replace('\u200b', '')
-                        add_opts.append(discord.SelectOption(label=clean_title[:90], description=f"ID: {cid_str}", value=f"{cid_str}|{ch_id}", emoji="➕"))
-                    if len(add_opts) == 25:
-                        break
-                if add_opts:
-                    self.add_item(AddPlaydaySelect(add_opts))
+        years_set = {
+            str(ev[0]).split('-')[0]
+            for ev in self.all_sorted
+            if str(ev[0]).split('-')[0].isdigit() and len(str(ev[0]).split('-')[0]) == 4
+        }
+        self.available_years = sorted(years_set, reverse=True)
+        if self.selected_year != "ALL" and self.selected_year not in self.available_years:
+            self.selected_year = "ALL"
 
-                edit_opts, canc_opts = [], []
-                for c, t, _, _ in sorted_events[:25]:
-                    clean_t = (t or "").replace('\u200b', '')[:90]
-                    c_str = str(c)
-                    edit_opts.append(discord.SelectOption(label=clean_t, description=f"ID: {c_str}", value=c_str, emoji="📝"))
-                    canc_opts.append(discord.SelectOption(label=clean_t, description=f"ID: {c_str}", value=c_str, emoji="❌"))
-                if edit_opts:
-                    self.add_item(EditTournamentSelect(edit_opts))
-                    self.add_item(CancelTournamentSelect(canc_opts))
+        self._build_ui()
 
-        if can_manage and sorted_events:
-            manage_opts = [
-                discord.SelectOption(label=(t or "").replace('\u200b', '')[:90], description=f"ID: {c}", value=str(c), emoji="👥")
-                for c, t, _, _ in sorted_events[:25]
-            ]
+    def build_embed(self) -> discord.Embed:
+        lbls = HUB_UI_LABELS[self.lang]
+        y_str = lbls["all_years"] if self.selected_year == "ALL" else lbls["year_fmt"].format(y=self.selected_year)
+        desc = (
+            f"{i18n.t(self.lang, 'tourn_hub_desc')}\n\n"
+            + lbls["filter_line"].format(y=y_str, p=self.page + 1, mp=self.max_pages, cnt=len(self.filtered_events))
+        )
+        if self.pinned_count > 0:
+            desc += lbls["pinned_line"].format(cnt=self.pinned_count)
+        return discord.Embed(title=i18n.t(self.lang, "tourn_hub_title"), description=desc, color=discord.Color.blue())
+
+    def _build_ui(self):
+        self.clear_items()
+        lbls = HUB_UI_LABELS[self.lang]
+
+        if self.selected_year == "ALL":
+            year_filtered = list(self.all_sorted)
+        else:
+            year_filtered = [e for e in self.all_sorted if str(e[0]).startswith(f"{self.selected_year}-")]
+
+        pinned = []
+        pinned_ids = set()
+        if self.current_channel_id:
+            for e in self.all_sorted:
+                if str(e[2]) == self.current_channel_id:
+                    pinned.append(e)
+                    pinned_ids.add(str(e[0]))
+
+        rest = [e for e in year_filtered if str(e[0]) not in pinned_ids]
+        self.filtered_events = pinned + rest
+        self.pinned_count = len(pinned)
+
+        has_children = {str(cid).rsplit('-', 1)[0] for cid, _, _, _ in self.all_sorted if str(cid).count('-') >= 2}
+        self.series_events = [
+            (cid, title, ch_id, msg_id)
+            for cid, title, ch_id, msg_id in self.filtered_events
+            if str(cid).count('-') == 1 and ((title or "").endswith('\u200b') or str(cid) in has_children)
+        ]
+
+        total_pages_events = max(1, (len(self.filtered_events) + 24) // 25)
+        total_pages_series = max(1, (len(self.series_events) + 24) // 25) if self.can_create else 1
+        self.max_pages = max(total_pages_events, total_pages_series)
+        self.page = max(0, min(self.page, self.max_pages - 1))
+
+        start, end = self.page * 25, (self.page + 1) * 25
+        page_events = self.filtered_events[start:end]
+        page_series = self.series_events[start:end] if self.series_events[start:end] else self.series_events[:25]
+
+        # Row 0: Buttons (Max 5)
+        if self.can_create:
+            self.add_item(NewTournamentButton(self.default_dl))
+
+        if self.available_years:
+            y_btn_lbl = lbls["btn_year_all"] if self.selected_year == "ALL" else lbls["btn_year"].format(y=self.selected_year)
+            self.add_item(YearFilterButton(y_btn_lbl))
+
+        if self.max_pages > 1:
+            self.add_item(PageNavButton("◀️", -1, disabled=(self.page <= 0)))
+            self.add_item(PageIndicatorButton(f"{self.page + 1}/{self.max_pages}"))
+            self.add_item(PageNavButton("▶️", 1, disabled=(self.page >= self.max_pages - 1)))
+
+        # Rows 1–4: Dropdowns (max 25 options each)
+        if self.can_create and page_series:
+            add_opts = []
+            for cid, title, ch_id, _ in page_series:
+                cid_str = str(cid)
+                is_here = (str(ch_id) == self.current_channel_id)
+                clean_title = (title or "").replace('\u200b', '')
+                prefix = "📌 " if is_here else ""
+                add_opts.append(discord.SelectOption(
+                    label=f"{prefix}{clean_title}"[:90],
+                    description=f"ID: {cid_str}" + (lbls["this_ch"] if is_here else ""),
+                    value=f"{cid_str}|{ch_id}",
+                    emoji="➕"
+                ))
+            if add_opts:
+                self.add_item(AddPlaydaySelect(add_opts))
+
+        if self.can_create and page_events:
+            edit_opts, canc_opts = [], []
+            for c, t, ch_id, _ in page_events:
+                clean_t = (t or "").replace('\u200b', '')
+                c_str = str(c)
+                is_here = (str(ch_id) == self.current_channel_id)
+                prefix = "📌 " if is_here else ""
+                desc = f"ID: {c_str}" + (lbls["this_ch"] if is_here else "")
+                edit_opts.append(discord.SelectOption(label=f"{prefix}{clean_t}"[:90], description=desc, value=c_str, emoji="📝"))
+                canc_opts.append(discord.SelectOption(label=f"{prefix}{clean_t}"[:90], description=desc, value=c_str, emoji="❌"))
+            if edit_opts:
+                self.add_item(EditTournamentSelect(edit_opts))
+                self.add_item(CancelTournamentSelect(canc_opts))
+
+        if self.can_manage and page_events:
+            manage_opts = []
+            for c, t, ch_id, _ in page_events:
+                clean_t = (t or "").replace('\u200b', '')
+                c_str = str(c)
+                is_here = (str(ch_id) == self.current_channel_id)
+                prefix = "📌 " if is_here else ""
+                desc = f"ID: {c_str}" + (lbls["this_ch"] if is_here else "")
+                manage_opts.append(discord.SelectOption(label=f"{prefix}{clean_t}"[:90], description=desc, value=c_str, emoji="👥"))
             if manage_opts:
                 self.add_item(ManageTournPartsSelect(manage_opts))
+
 
 # --- TEILNEHMER & REISE MODALS ---
 
@@ -487,17 +685,18 @@ class TravelPlanModal(ui.Modal, title="Travel & Accommodation"):
 
     async def on_submit(self, interaction: discord.Interaction):
         hotel_val = self.hotel_input.value.strip().lower()
-        needs_hotel = hotel_val in ("hotel", "ja", "yes", "j", "y", "ano", "si", "sì")
+        needs_hotel = hotel_val in ("hotel", "ja", "yes", "j", "y", "ano", "si", "sì", "はい", "ホテル")
         alt_acc = self.hotel_input.value.strip() if not needs_hotel else ""
 
         car_val = self.car_input.value.strip().lower()
-        has_car = car_val in ("ja", "yes", "j", "y", "ano", "si", "sì") and bool(self.user_profile.get("has_license", False))
+        has_car = car_val in ("ja", "yes", "j", "y", "ano", "si", "sì", "はい") and bool(self.user_profile.get("has_license", False))
 
         data_manager.save_travel_response(interaction.guild_id, self.tourn_id, interaction.user.id, needs_hotel, alt_acc, has_car, self.arrival_input.value.strip(), self.departure_input.value.strip())
         data_manager.set_tournament_status(interaction.guild_id, self.tourn_id, interaction.user.id, interaction.user.name, interaction.user.display_name, self.event_title, "Zusagen")
 
         await self.parent_view.update_embed(interaction)
         await interaction.followup.send("✅ Commitment & travel details saved!", ephemeral=True)
+
 
 class ManualTravelPlanModal(ui.Modal, title="Travel Details (Manual Entry)"):
     hotel_input = ui.TextInput(label="Accommodation (Hotel / Private / Venue)", default="Hotel", required=True, max_length=50)
@@ -527,10 +726,10 @@ class ManualTravelPlanModal(ui.Modal, title="Travel Details (Manual Entry)"):
 
     async def on_submit(self, interaction: discord.Interaction):
         hotel_val = self.hotel_input.value.strip().lower()
-        needs_hotel = hotel_val in ("hotel", "ja", "yes", "j", "y", "ano", "si", "sì")
+        needs_hotel = hotel_val in ("hotel", "ja", "yes", "j", "y", "ano", "si", "sì", "はい", "ホテル")
         alt_acc = self.hotel_input.value.strip() if not needs_hotel else ""
         car_val = self.car_input.value.strip().lower()
-        has_car = car_val in ("ja", "yes", "j", "y", "ano", "si", "sì") and bool(self.user_profile.get("has_license", False))
+        has_car = car_val in ("ja", "yes", "j", "y", "ano", "si", "sì", "はい") and bool(self.user_profile.get("has_license", False))
 
         data_manager.save_travel_response(interaction.guild_id, self.tourn_id, self.target_user_id, needs_hotel, alt_acc, has_car, self.arrival_input.value.strip(), self.departure_input.value.strip())
         data_manager.set_tournament_status(interaction.guild_id, self.tourn_id, self.target_user_id, self.target_user_name, self.target_display_name, self.event_title, "Zusagen", manual=True)
@@ -544,6 +743,7 @@ class ManualTravelPlanModal(ui.Modal, title="Travel Details (Manual Entry)"):
         except Exception as e:
             await interaction.followup.send(f"⚠️ Saved in DB, could not refresh message: {e}", ephemeral=True)
 
+
 class ManageTournPartsSelect(discord.ui.Select):
     def __init__(self, options):
         super().__init__(placeholder="👥 Manage participants manually...", options=options)
@@ -555,6 +755,7 @@ class ManageTournPartsSelect(discord.ui.Select):
             await interaction.followup.send("❌ Event not found.", ephemeral=True)
             return
         await interaction.followup.send(f"👥 **Participant Manager** — {event_data[4]}", view=TournPartManageView(event_data, interaction.guild), ephemeral=True)
+
 
 class TournManualStatusSelect(discord.ui.Select):
     def __init__(self, member, event_data, guild):
@@ -596,6 +797,7 @@ class TournManualStatusSelect(discord.ui.Select):
             except:
                 await interaction.followup.send("⚠️ Saved in DB, message refresh failed.", ephemeral=True)
 
+
 class TournGuestAddModal(ui.Modal, title="Add External Guest"):
     guest_name = ui.TextInput(label="Guest Name", required=True, max_length=50)
     hotel_input = ui.TextInput(label="Accommodation (Hotel / Private / Venue)", default="Hotel", required=True, max_length=50)
@@ -612,9 +814,9 @@ class TournGuestAddModal(ui.Modal, title="Add External Guest"):
         d_name = self.guest_name.value.strip()
         guest_id = f"ext_{d_name}"
         hotel_val = self.hotel_input.value.strip().lower()
-        needs_hotel = hotel_val in ("hotel", "ja", "yes", "j", "y", "ano", "si", "sì")
+        needs_hotel = hotel_val in ("hotel", "ja", "yes", "j", "y", "ano", "si", "sì", "はい", "ホテル")
         alt_acc = self.hotel_input.value.strip() if not needs_hotel else ""
-        has_car = self.car_input.value.strip().lower() in ("ja", "yes", "j", "y", "ano", "si", "sì")
+        has_car = self.car_input.value.strip().lower() in ("ja", "yes", "j", "y", "ano", "si", "sì", "はい")
 
         cid = self.event_data[2]
         title = self.event_data[4]
@@ -629,6 +831,7 @@ class TournGuestAddModal(ui.Modal, title="Add External Guest"):
             await interaction.followup.send(f"✅ Guest **{d_name}** added!", ephemeral=True)
         except:
             await interaction.followup.send("⚠️ Saved in DB, message refresh failed.", ephemeral=True)
+
 
 class TournGuestRemoveSelect(discord.ui.Select):
     def __init__(self, guests, event_data, guild):
@@ -655,6 +858,7 @@ class TournGuestRemoveSelect(discord.ui.Select):
             await interaction.followup.send("✅ Guest removed.", ephemeral=True)
         except:
             await interaction.followup.send("⚠️ Removed from DB.", ephemeral=True)
+
 
 class TournPartManageView(discord.ui.View):
     def __init__(self, event_data, guild):
@@ -684,7 +888,8 @@ class TournPartManageView(discord.ui.View):
         v.add_item(TournGuestRemoveSelect(guests, self.event_data, self.guild))
         await interaction.response.send_message("Select guest to remove:", view=v, ephemeral=True)
 
-# --- TEAM MANAGER (MIT GUILD_ID ISOLATION) ---
+
+# --- TEAM MANAGER ---
 
 class TeamUserAddSelect(ui.UserSelect):
     def __init__(self, team_name, tourn_id, event_title, main_msg):
@@ -699,6 +904,7 @@ class TeamUserAddSelect(ui.UserSelect):
             await i.response.send_message(f"✅ Added: {', '.join(mentions)}", ephemeral=True)
         else:
             await i.response.send_message(i18n.t(i, "db_error"), ephemeral=True)
+
 
 class TeamGuestAddModal(ui.Modal, title="Add Guests to Team"):
     guests = ui.TextInput(label="Names (comma-separated)", style=discord.TextStyle.paragraph, required=True)
@@ -715,6 +921,7 @@ class TeamGuestAddModal(ui.Modal, title="Add Guests to Team"):
         else:
             await i.response.send_message(i18n.t(i, "db_error"), ephemeral=True)
 
+
 class TeamMemberRemoveSelect(ui.Select):
     def __init__(self, members, tourn_id, main_msg):
         options = [discord.SelectOption(label=name[:90], value=str(uid), emoji="🗑️") for uid, name in members[:25]]
@@ -727,6 +934,7 @@ class TeamMemberRemoveSelect(ui.Select):
             await i.response.send_message("✅ Removed from team.", ephemeral=True)
         else:
             await i.response.send_message(i18n.t(i, "db_error"), ephemeral=True)
+
 
 class RenameTeamModal(ui.Modal, title="Rename Team"):
     new_name = ui.TextInput(label="New Team Name", required=True)
@@ -743,6 +951,7 @@ class RenameTeamModal(ui.Modal, title="Rename Team"):
         conn.commit(); c.close(); conn.close()
         await TournamentView(i18n.get_guild_lang(i.guild.id)).update_embed(self.msg)
         await i.response.send_message(f"✅ Team renamed to **{self.new_name.value.strip()}**.", ephemeral=True)
+
 
 class TeamEditOptionsView(ui.View):
     def __init__(self, tn, cid, et, msg):
@@ -773,6 +982,7 @@ class TeamEditOptionsView(ui.View):
     async def ren(self, i: discord.Interaction, b: ui.Button):
         await i.response.send_modal(RenameTeamModal(self.tn, self.cid, self.et, self.msg))
 
+
 class TeamCreationModal(ui.Modal, title="Create Team"):
     name = ui.TextInput(label="Team Name", required=True)
     guests = ui.TextInput(label="External Guests (optional, comma-separated)", style=discord.TextStyle.paragraph, required=False)
@@ -791,6 +1001,7 @@ class TeamCreationModal(ui.Modal, title="Create Team"):
             await TournamentView(i18n.get_guild_lang(i.guild.id)).update_embed(self.msg)
         await i.response.send_message(f"✅ Team **{tname}** ready.", view=TeamEditOptionsView(tname, rid, emb.title, self.msg), ephemeral=True)
 
+
 class ConfirmDeleteView(ui.View):
     def __init__(self, t, m):
         super().__init__(timeout=60)
@@ -804,6 +1015,7 @@ class ConfirmDeleteView(ui.View):
             await i.response.edit_message(content="✅ Team deleted.", view=None)
         else:
             await i.response.edit_message(content="❌ Error.", view=None)
+
 
 class TeamManagerView(ui.View):
     def __init__(self, msg, ts):
@@ -825,6 +1037,7 @@ class TeamManagerView(ui.View):
             sel_del.callback = lambda inter: inter.response.send_message(f"🗑️ Delete **{sel_del.values[0]}**?", view=ConfirmDeleteView(sel_del.values[0], msg), ephemeral=True)
             self.add_item(sel_del)
 
+
 class TournamentNoteModal(discord.ui.Modal, title="Note"):
     note = discord.ui.TextInput(label="Note (max 50 chars, empty = clear)", style=discord.TextStyle.short, required=False, max_length=50)
 
@@ -844,6 +1057,7 @@ class TournamentNoteModal(discord.ui.Modal, title="Note"):
         await TournamentView(i18n.get_guild_lang(self.guild_id)).update_embed(self.message)
         await interaction.response.send_message(msg, ephemeral=True)
 
+
 # --- PERSISTENTE TOURNAMENT VIEW ---
 
 class TournamentView(discord.ui.View):
@@ -857,6 +1071,7 @@ class TournamentView(discord.ui.View):
         self.b8.label = i18n.t(lang, "tourn_btn_car")
         self.b5.label = i18n.t(lang, "tourn_btn_ics")
         self.b6.label = i18n.t(lang, "tourn_btn_orga")
+        self.b_expenses.label = EXP_BTN_LABELS.get(lang, "Expenses & Split")
         self.b7.label = i18n.t(lang, "btn_refresh")
 
     async def update_embed(self, i):
@@ -864,7 +1079,6 @@ class TournamentView(discord.ui.View):
         guild_id = str(msg.guild.id)
         lang = i18n.get_guild_lang(guild_id)
 
-        # Notfall-Wiederherstellung auf dem Aktualisieren-Button
         if not msg.embeds:
             cid = data_manager.get_event_id_by_message(msg.id, guild_id)
             if not cid:
@@ -912,7 +1126,7 @@ class TournamentView(discord.ui.View):
                 n.append(l)
 
         tt = "".join([f"**🏆 {t}**\n" + "\n".join(mem) + "\n\n" for t, mem in teams.items()])
-        static = [f for f in emb.fields if "📅" in f.name or "📍" in f.name or any(k in f.name.lower() for k in ["termin", "ort", "date", "location", "termín", "místo", "luogo"])]
+        static = [f for f in emb.fields if "📅" in f.name or "📍" in f.name or any(k in f.name.lower() for k in ["termin", "ort", "date", "location", "termín", "místo", "luogo", "日時", "開催地"])]
         emb.clear_fields()
 
         for f in static:
@@ -977,10 +1191,23 @@ class TournamentView(discord.ui.View):
             emb.add_field(name=i18n.t(lang, "tourn_fld_car_out"), value=out_text[:1024], inline=True)
         if ret_text:
             emb.add_field(name=i18n.t(lang, "tourn_fld_car_ret"), value=ret_text[:1024], inline=True)
+
+        # Öffentliche Kosten- & Split-Übersicht
+        try:
+            from commands.expenses import build_public_expense_fields
+            for f_name, f_val, f_inline in build_public_expense_fields(guild_id, cid):
+                emb.add_field(name=f_name, value=f_val, inline=f_inline)
+        except Exception as e:
+            print(f"Expense Embed Render Error: {e}")
+
         if freitext_lines:
             emb.add_field(name=i18n.t(lang, "train_fld_notes"), value="\n".join(freitext_lines)[:1024], inline=False)
 
         new_view = TournamentView(lang)
+        if emb.title and emb.title.startswith("❌"):
+            for child in new_view.children:
+                child.disabled = True
+
         if isinstance(i, discord.Message):
             await msg.edit(embed=emb, view=new_view, suppress=False)
         else:
@@ -1149,11 +1376,32 @@ class TournamentView(discord.ui.View):
         cid = data_manager.get_event_id_by_message(i.message.id, i.guild_id) or emb.footer.text.split("|")[0].replace("ID: ", "").strip()
         event_ort = extract_ort(emb)
         dashboard_emb = generate_dashboard_embed(i.guild_id, cid, emb.title, event_ort)
-        await i.response.send_message(embed=dashboard_emb, view=DashboardView(i.guild_id, cid, emb.title, event_ort), ephemeral=True)
+        await i.response.send_message(
+            embed=dashboard_emb,
+            view=DashboardView(i.guild_id, cid, emb.title, event_ort, main_msg=i.message),
+            ephemeral=True
+        )
+
+    @discord.ui.button(label="Expenses & Split", style=discord.ButtonStyle.success, emoji="💰", custom_id="tourn_expenses", row=2)
+    async def b_expenses(self, i: discord.Interaction, b: discord.ui.Button):
+        u_lang = i18n.get_interaction_lang(i, prefer_guild=False)
+        if not i.message.embeds:
+            await i.response.send_message(i18n.t(u_lang, "tourn_embed_missing"), ephemeral=True)
+            return
+        from commands.expenses import build_ephemeral_expense_embed, ExpenseDashboardView
+        emb = i.message.embeds[0]
+        cid = data_manager.get_event_id_by_message(i.message.id, i.guild_id) or emb.footer.text.split("|")[0].replace("ID: ", "").strip()
+        exp_embed = build_ephemeral_expense_embed(i.guild_id, cid, emb.title, str(i.user.id), u_lang)
+        await i.response.send_message(
+            embed=exp_embed,
+            view=ExpenseDashboardView(i.guild_id, cid, emb.title, i.message, u_lang),
+            ephemeral=True
+        )
 
     @discord.ui.button(label="Refresh", style=discord.ButtonStyle.secondary, emoji="🔄", custom_id="tourn_refresh", row=2)
     async def b7(self, i: discord.Interaction, b: discord.ui.Button):
         await self.update_embed(i)
+
 
 # --- COG ---
 
@@ -1201,93 +1449,71 @@ class Tournaments(commands.Cog):
             if set(allowed_m) & set(user_roles): can_manage = True
 
         events = get_recent_tournaments(i.guild.id)
-        embed = discord.Embed(
-            title=i18n.t(u_lang, "tourn_hub_title"),
-            description=i18n.t(u_lang, "tourn_hub_desc"),
-            color=discord.Color.blue()
+        menu_view = TournamentMainMenu(
+            events=events,
+            can_create=can_create,
+            can_manage=can_manage,
+            default_dl=default_dl,
+            current_channel_id=i.channel_id,
+            lang=u_lang
         )
-        await i.response.send_message(embed=embed, view=TournamentMainMenu(events, can_create, can_manage, default_dl), ephemeral=True)
+        await i.response.send_message(embed=menu_view.build_embed(), view=menu_view, ephemeral=True)
 
-    @app_commands.command(name="tournament_manual", description="Creates a tournament directly in the current or specified channel (Admin)")
-    @app_commands.describe(title="Tournament title", description="Description", location="Location / City", deadline_hours="Deadline hours before start", channel_name="Optional new channel name")
-    @app_commands.check(is_admin_or_dev)
-    async def tournament_manual(self, i: discord.Interaction, title: str, description: str, location: str, deadline_hours: int, channel_name: str = None):
-        if not i.guild_id:
-            await i.response.send_message(i18n.t("en", "server_only"), ephemeral=True)
-            return
-        meta = {"channel_name": channel_name, "title": title, "description": description, "ort": location, "deadline_stunden": deadline_hours}
-        await i.response.send_message(f"⚙️ **Manual Tournament: {title}**\nSelect schedule type:", view=TournamentTypeView(meta), ephemeral=True)
-
-    @app_commands.command(name="tournament_update_old", description="Refreshes tournament embeds & buttons (Dev: all servers | Server Admin: own server, 72h cooldown)")
-    @app_commands.check(is_admin_or_dev)
-    async def tournament_update_old(self, i: discord.Interaction):
-        is_dev = i.user.id in data_manager.DEVELOPER_IDS
-
-        if not is_dev:
-            if not i.guild_id:
-                await i.response.send_message(i18n.t("en", "server_only"), ephemeral=True)
-                return
-            allowed, next_time = data_manager.check_and_record_guild_cooldown(i.guild_id, "tournament_update_old", cooldown_hours=72)
-            if not allowed and next_time:
-                await i.response.send_message(
-                    f"⏳ This maintenance command can only be run once every **72 hours** per server. Next available: **{next_time.strftime('%d.%m.%Y %H:%M')}**.",
-                    ephemeral=True
-                )
-                return
-
-        await i.response.defer(ephemeral=True)
-
+    async def run_update_old_console(self, target_guild_id: str = None):
+        """Wird ausschließlich aus der Pterodactyl-Konsole oder dem versteckten Dev-Menü aufgerufen."""
         conn = data_manager.get_main_db_connection(); c = conn.cursor()
-        if is_dev:
-            # Developer: Aktualisiert ALLE Turniere auf ALLEN Servern (z.B. nach einem Bot-Update)
-            c.execute("SELECT guild_id, custom_id, event_title, channel_id, message_id FROM tournament_events")
+        if target_guild_id:
+            c.execute("SELECT guild_id, custom_id, event_title, channel_id, message_id FROM tournament_events WHERE guild_id=%s", (str(target_guild_id),))
         else:
-            # Server-Admin: Aktualisiert ausschließlich die Turniere des eigenen Servers
-            c.execute("SELECT guild_id, custom_id, event_title, channel_id, message_id FROM tournament_events WHERE guild_id=%s", (str(i.guild_id),))
+            c.execute("SELECT guild_id, custom_id, event_title, channel_id, message_id FROM tournament_events")
         rows = c.fetchall()
         c.close(); conn.close()
 
-        count, errors = 0, 0
-        touched_guilds = set()
+        total = len(rows)
+        print(f"[tournament_update_old] Starting refresh for {total} tournament record(s)...")
 
-        for gid_str, _, title, ch_id, msg_id in rows:
+        count, errors = 0, 0
+        for idx, (gid_str, cid, title, ch_id, msg_id) in enumerate(rows, 1):
             try:
-                guild = self.bot.get_guild(int(gid_str))
-                if not guild:
+                ch = self.bot.get_channel(int(ch_id))
+                if not ch:
+                    try:
+                        ch = await self.bot.fetch_channel(int(ch_id))
+                    except discord.NotFound:
+                        errors += 1
+                        continue
+                if not ch:
                     errors += 1
                     continue
-                ch = guild.get_channel(int(ch_id)) or await guild.fetch_channel(int(ch_id))
-                msg = await ch.fetch_message(int(msg_id))
+
+                try:
+                    msg = await ch.fetch_message(int(msg_id))
+                except discord.NotFound:
+                    errors += 1
+                    continue
+
                 if msg.author.id != self.bot.user.id:
                     errors += 1
                     continue
 
-                g_lang = i18n.get_guild_lang(guild.id)
+                g_lang = i18n.get_guild_lang(gid_str)
                 await TournamentView(g_lang).update_embed(msg)
-                touched_guilds.add(guild.id)
+
                 count += 1
-                await asyncio.sleep(2.5)
+                if count % 10 == 0 or idx == total:
+                    print(f"[tournament_update_old] Progress: {idx}/{total} checked ({count} updated, {errors} skipped)")
+                await asyncio.sleep(3.0)
             except Exception as e:
-                print(f"Refresh error for {title} (Guild {gid_str}): {e}")
+                print(f"[tournament_update_old] Error on '{title}' (Guild {gid_str}, ID {cid}): {e}")
                 errors += 1
 
-        if is_dev:
-            await i.followup.send(
-                f"✅ **[Global Developer Update]** Refreshed `{count}` tournaments across `{len(touched_guilds)}` server(s) (`{errors}` skipped/unreachable).",
-                ephemeral=True
-            )
-        else:
-            await i.followup.send(
-                f"✅ Refreshed `{count}` tournaments on **{i.guild.name}** (`{errors}` skipped).",
-                ephemeral=True
-            )
+        print(f"[tournament_update_old] ✅ Done: {count} updated, {errors} skipped.")
 
     @tournament.error
-    @tournament_manual.error
-    @tournament_update_old.error
     async def tournament_error(self, interaction: discord.Interaction, error):
         if isinstance(error, app_commands.CheckFailure):
             await interaction.response.send_message(i18n.t(interaction, "no_permission"), ephemeral=True)
+
 
 async def setup(bot):
     await bot.add_cog(Tournaments(bot))
