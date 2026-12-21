@@ -183,41 +183,41 @@ class RoomNameModal(ui.Modal, title="Assign Room & Optional Cost"):
             )
 
             if exp_id:
-            g_lang = i18n.get_guild_lang(self.guild_id)
-            clean_event = (self.event_title or "").replace("\u200b", "").strip()
-            jump_line = i18n.t(g_lang, "exp_jump_tournament", url=target_msg.jump_url) if target_msg else ""
-            cat_label = i18n.t(g_lang, "exp_cat_hotel")
-            dm_sent = 0
+                g_lang = i18n.get_guild_lang(self.guild_id)
+                clean_event = (self.event_title or "").replace("\u200b", "").strip()
+                jump_line = i18n.t(g_lang, "exp_jump_tournament", url=target_msg.jump_url) if target_msg else ""
+                cat_label = i18n.t(g_lang, "exp_cat_hotel")
+                dm_sent = 0
 
-            for uid_str, _uname, s_minor in shares:
-                if not uid_str.isdigit():
-                    continue
-                if payment_mode == "onsite":
-                    dm_emb = discord.Embed(
-                        title=i18n.t(g_lang, "exp_dm_onsite_title", event=clean_event),
-                        description=i18n.t(
-                            g_lang, "exp_dm_onsite_desc",
-                            event=clean_event, emoji="🏨", title=exp_title,
-                            cat=cat_label, amt=fmt_money(self.guild_id, s_minor), jump=jump_line
-                        ),
-                        color=discord.Color.blue(),
-                        timestamp=datetime.datetime.now()
-                    )
-                else:
-                    dm_emb = discord.Embed(
-                        title=i18n.t(g_lang, "exp_dm_split_title", event=clean_event),
-                        description=i18n.t(
-                            g_lang, "exp_dm_split_desc",
-                            event=clean_event, emoji="🏨", title=exp_title,
-                            cat=cat_label, payer=payer_name,
-                            amt=fmt_money(self.guild_id, s_minor),
-                            total=fmt_money(self.guild_id, minor_cost),
-                            jump=jump_line
-                        ),
-                        color=discord.Color.gold(),
-                        timestamp=datetime.datetime.now()
-                    )
-                     
+                for uid_str, _uname, s_minor in shares:
+                    if not uid_str.isdigit():
+                        continue
+                    if payment_mode == "onsite":
+                        dm_emb = discord.Embed(
+                            title=i18n.t(g_lang, "exp_dm_onsite_title", event=clean_event),
+                            description=i18n.t(
+                                g_lang, "exp_dm_onsite_desc",
+                                event=clean_event, emoji="🏨", title=exp_title,
+                                cat=cat_label, amt=fmt_money(self.guild_id, s_minor), jump=jump_line
+                            ),
+                            color=discord.Color.blue(),
+                            timestamp=datetime.datetime.now()
+                        )
+                    else:
+                        dm_emb = discord.Embed(
+                            title=i18n.t(g_lang, "exp_dm_split_title", event=clean_event),
+                            description=i18n.t(
+                                g_lang, "exp_dm_split_desc",
+                                event=clean_event, emoji="🏨", title=exp_title,
+                                cat=cat_label, payer=payer_name,
+                                amt=fmt_money(self.guild_id, s_minor),
+                                total=fmt_money(self.guild_id, minor_cost),
+                                jump=jump_line
+                            ),
+                            color=discord.Color.gold(),
+                            timestamp=datetime.datetime.now()
+                        )
+
                     guild_label = i.guild.name if i.guild else data_manager.BOT_NAME
                     dm_emb.set_footer(text=f"ID: {self.tourn_id} • {guild_label}")
                     try:
@@ -514,14 +514,14 @@ def generate_dashboard_embed(guild_id, tourn_id, event_title, event_ort=""):
     expenses, _settlements = data_manager.get_tournament_expenses_full(guild_id, tourn_id)
 
     room_cost_labels = {}
-     try:
-         from commands.expenses import fmt_money
-         for e in expenses:
-             if e["category"] == "hotel":
-                 mode_tag = i18n.t(lang, "exp_eph_onsite_short") if e["payment_mode"] == "onsite" else e["payer_name"]
-                 room_cost_labels[e["title"]] = f" — `{fmt_money(guild_id, e['total_cents'])}` *({mode_tag})*"
-     except Exception:
-         pass
+    try:
+        from commands.expenses import fmt_money
+        for e in expenses:
+            if e["category"] == "hotel":
+                mode_tag = i18n.t(lang, "exp_eph_onsite_short") if e["payment_mode"] == "onsite" else e["payer_name"]
+                room_cost_labels[e["title"]] = f" — `{fmt_money(guild_id, e['total_cents'])}` *({mode_tag})*"
+    except Exception:
+        pass
 
     embed = discord.Embed(
         title=i18n.t(lang, "orga_title", title=event_title),
