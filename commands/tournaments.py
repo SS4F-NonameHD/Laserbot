@@ -9,61 +9,6 @@ import asyncio
 import data_manager
 import i18n
 
-EXP_BTN_LABELS = {
-    "en": "Expenses & Split",
-    "de": "Kosten & Split",
-    "cs": "Náklady & Split",
-    "it": "Spese & Split",
-    "ja": "費用＆精算",
-}
-
-HUB_UI_LABELS = {
-    "en": {
-        "all_years": "All Years",
-        "year_fmt": "Year {y}",
-        "filter_line": "📅 **Filter:** `{y}` | 📄 **Page:** `{p}/{mp}` *(Matches: {cnt})*",
-        "pinned_line": "\n📌 *{cnt} tournament(s) from this channel are pinned at the top.*",
-        "this_ch": " (This channel)",
-        "btn_year": "Year: {y}",
-        "btn_year_all": "Year: All"
-    },
-    "de": {
-        "all_years": "Alle Jahre",
-        "year_fmt": "Jahr {y}",
-        "filter_line": "📅 **Filter:** `{y}` | 📄 **Seite:** `{p}/{mp}` *(Treffer: {cnt})*",
-        "pinned_line": "\n📌 *{cnt} Turnier(e) aus diesem Kanal stehen automatisch ganz oben.*",
-        "this_ch": " (Dieser Kanal)",
-        "btn_year": "Jahr: {y}",
-        "btn_year_all": "Jahr: Alle"
-    },
-    "cs": {
-        "all_years": "Všechny roky",
-        "year_fmt": "Rok {y}",
-        "filter_line": "📅 **Filtr:** `{y}` | 📄 **Strana:** `{p}/{mp}` *(Nalezeno: {cnt})*",
-        "pinned_line": "\n📌 *{cnt} turnaj(ů) z tohoto kanálu je připnuto nahoře.*",
-        "this_ch": " (Tento kanál)",
-        "btn_year": "Rok: {y}",
-        "btn_year_all": "Rok: Vše"
-    },
-    "it": {
-        "all_years": "Tutti gli anni",
-        "year_fmt": "Anno {y}",
-        "filter_line": "📅 **Filtro:** `{y}` | 📄 **Pagina:** `{p}/{mp}` *(Risultati: {cnt})*",
-        "pinned_line": "\n📌 *{cnt} torneo/i di questo canale fissati in alto.*",
-        "this_ch": " (Questo canale)",
-        "btn_year": "Anno: {y}",
-        "btn_year_all": "Anno: Tutti"
-    },
-    "ja": {
-        "all_years": "全期間",
-        "year_fmt": "{y}年",
-        "filter_line": "📅 **フィルター:** `{y}` | 📄 **ページ:** `{p}/{mp}` *(該当: {cnt}件)*",
-        "pinned_line": "\n📌 *このチャンネルの大会 {cnt} 件が最上部に固定されています。*",
-        "this_ch": " (このチャンネル)",
-        "btn_year": "年: {y}",
-        "btn_year_all": "年: すべて"
-    }
-}
 
 
 async def check_tournament_hub_auth(interaction: discord.Interaction) -> bool:
@@ -533,7 +478,7 @@ class TournamentMainMenu(ui.View):
         self.can_manage = can_manage
         self.default_dl = default_dl
         self.current_channel_id = str(current_channel_id) if current_channel_id else None
-        self.lang = lang if lang in HUB_UI_LABELS else "en"
+        self.lang = lang if lang in i18n.SUPPORTED_LANGUAGES else "en"
         self.selected_year = selected_year
         self.page = page
 
@@ -554,19 +499,17 @@ class TournamentMainMenu(ui.View):
         self._build_ui()
 
     def build_embed(self) -> discord.Embed:
-        lbls = HUB_UI_LABELS[self.lang]
-        y_str = lbls["all_years"] if self.selected_year == "ALL" else lbls["year_fmt"].format(y=self.selected_year)
+        y_str = i18n.t(self.lang, "tourn_hub_all_years") if self.selected_year == "ALL" else i18n.t(self.lang, "tourn_hub_year_fmt", y=self.selected_year)
         desc = (
             f"{i18n.t(self.lang, 'tourn_hub_desc')}\n\n"
-            + lbls["filter_line"].format(y=y_str, p=self.page + 1, mp=self.max_pages, cnt=len(self.filtered_events))
+            + i18n.t(self.lang, "tourn_hub_filter_line", y=y_str, p=self.page + 1, mp=self.max_pages, cnt=len(self.filtered_events))
         )
         if self.pinned_count > 0:
-            desc += lbls["pinned_line"].format(cnt=self.pinned_count)
+            desc += i18n.t(self.lang, "tourn_hub_pinned_line", cnt=self.pinned_count)
         return discord.Embed(title=i18n.t(self.lang, "tourn_hub_title"), description=desc, color=discord.Color.blue())
-
+    
     def _build_ui(self):
         self.clear_items()
-        lbls = HUB_UI_LABELS[self.lang]
 
         if self.selected_year == "ALL":
             year_filtered = list(self.all_sorted)
@@ -606,7 +549,7 @@ class TournamentMainMenu(ui.View):
             self.add_item(NewTournamentButton(self.default_dl))
 
         if self.available_years:
-            y_btn_lbl = lbls["btn_year_all"] if self.selected_year == "ALL" else lbls["btn_year"].format(y=self.selected_year)
+            y_btn_lbl = i18n.t(self.lang, "tourn_hub_btn_year_all") if self.selected_year == "ALL" else i18n.t(self.lang, "tourn_hub_btn_year", y=self.selected_year)
             self.add_item(YearFilterButton(y_btn_lbl))
 
         if self.max_pages > 1:
@@ -624,7 +567,7 @@ class TournamentMainMenu(ui.View):
                 prefix = "📌 " if is_here else ""
                 add_opts.append(discord.SelectOption(
                     label=f"{prefix}{clean_title}"[:90],
-                    description=f"ID: {cid_str}" + (lbls["this_ch"] if is_here else ""),
+                    description=f"ID: {cid_str}" + (i18n.t(self.lang, "tourn_hub_this_ch") if is_here else ""),
                     value=f"{cid_str}|{ch_id}",
                     emoji="➕"
                 ))
@@ -638,7 +581,7 @@ class TournamentMainMenu(ui.View):
                 c_str = str(c)
                 is_here = (str(ch_id) == self.current_channel_id)
                 prefix = "📌 " if is_here else ""
-                desc = f"ID: {c_str}" + (lbls["this_ch"] if is_here else "")
+                desc = f"ID: {c_str}" + (i18n.t(self.lang, "tourn_hub_this_ch") if is_here else "")
                 edit_opts.append(discord.SelectOption(label=f"{prefix}{clean_t}"[:90], description=desc, value=c_str, emoji="📝"))
                 canc_opts.append(discord.SelectOption(label=f"{prefix}{clean_t}"[:90], description=desc, value=c_str, emoji="❌"))
             if edit_opts:
@@ -1071,7 +1014,7 @@ class TournamentView(discord.ui.View):
         self.b8.label = i18n.t(lang, "tourn_btn_car")
         self.b5.label = i18n.t(lang, "tourn_btn_ics")
         self.b6.label = i18n.t(lang, "tourn_btn_orga")
-        self.b_expenses.label = EXP_BTN_LABELS.get(lang, "Expenses & Split")
+        self.b_expenses.label = i18n.t(lang, "tourn_btn_expenses")
         self.b7.label = i18n.t(lang, "btn_refresh")
 
     async def update_embed(self, i):
